@@ -10,6 +10,7 @@ interface HumanConversationListProps {
   filter: ConversationFilter
   onFilterChange: (filter: ConversationFilter) => void
   onSelect: (conversationId: string) => void
+  mobileChatOpen: boolean
 }
 
 type ConversationFilter =
@@ -34,6 +35,7 @@ export function HumanConversationList({
   filter,
   onFilterChange,
   onSelect,
+  mobileChatOpen,
 }: HumanConversationListProps) {
   const [query, setQuery] = useState('')
   const filtered = filter === 'All'
@@ -57,7 +59,7 @@ export function HumanConversationList({
     : filtered
 
   return (
-    <section className="human-queue-list" aria-label="Human support conversations">
+    <section className={`human-queue-list${mobileChatOpen ? ' human-queue-list--mobile-hidden' : ''}`} aria-label="Human support conversations">
       <label className="human-queue-search">
         <span className="sr-only">Search conversations</span>
         <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -104,15 +106,30 @@ export function HumanConversationList({
           >
             <span className="human-queue-row__top">
               <strong>{displayIdByConversationId.get(conversation.conversation_id)}</strong>
+              <time dateTime={conversation.updated_at}>
+                {new Date(conversation.updated_at).toLocaleTimeString([], {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
+              </time>
+            </span>
+            <span className="human-queue-row__requester">
+              <span>Requester</span>
+              <strong>Conversation user</strong>
+            </span>
+            <span className="human-queue-row__details">
+              <span>{conversation.category}</span>
               <span className={`human-status-label human-status-label--${conversation.status.toLowerCase().replace(' ', '-')}`}>
                 {conversation.status === 'Waiting' ? 'Pending' : conversation.status}
               </span>
             </span>
-            <span className="human-queue-row__details">
-              <span>{conversation.category}</span>
+            <span className="human-queue-row__metadata">
               <span className={`human-priority human-priority--${conversation.priority.toLowerCase()}`}>
-                <span aria-hidden="true">●</span> {conversation.priority}
+                <i aria-hidden="true" /> {conversation.priority}
               </span>
+              {unreadIds.has(conversation.conversation_id) && (
+                <span className="human-queue-row__unread">New</span>
+              )}
             </span>
             <span className="human-queue-row__preview">
               {lastMessagePreview[conversation.conversation_id] ??

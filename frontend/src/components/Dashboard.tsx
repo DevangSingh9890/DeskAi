@@ -70,6 +70,39 @@ function getTicketDetails(message: ChatMessage): TicketCreateRequest | undefined
   }
 }
 
+function buildHandoffTranscript(
+  messages: CreateHandoffRequest['messages'],
+  fallbackUserMessage: string | undefined,
+  fallbackTimestamp: string,
+): CreateHandoffRequest['messages'] | null {
+  const latestUserMessage = [...messages]
+    .reverse()
+    .find((message) => message.role === 'user' && message.content.trim())
+  const transcript = messages
+    .filter((message) => message.content.trim())
+    .slice(-500)
+    .map((message) => ({
+      ...message,
+      content: message.content.trim().slice(0, 4000),
+    }))
+
+  if (!transcript.some((message) => message.role === 'user')) {
+    const userContent = (
+      latestUserMessage?.content ?? fallbackUserMessage
+    )?.trim().slice(0, 4000)
+    if (!userContent) return null
+    if (transcript.length === 500) transcript.shift()
+    transcript.unshift({
+      role: 'user',
+      content: userContent,
+      timestamp: latestUserMessage?.timestamp ?? fallbackTimestamp,
+      metadata: latestUserMessage?.metadata ?? {},
+    })
+  }
+
+  return transcript.length ? transcript : null
+}
+
 function buildRefinementContext(
   messages: ChatMessage[],
 ): AgentRefinementContext {
@@ -380,8 +413,19 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         }),
       )
       const classification = sourceMessage.agentResponse.classification
+      const transcript = buildHandoffTranscript(
+        conversationMessages,
+        sourceMessage.originalUserMessage,
+        sourceMessage.timestamp.toISOString(),
+      )
+      if (!transcript) {
+        setHandoffError(
+          'The conversation does not contain a user message to transfer. Please send a message and try again.',
+        )
+        return
+      }
       const payload: CreateHandoffRequest = {
-        messages: conversationMessages,
+        messages: transcript,
         context: {
           classification: classification ?? null,
           knowledge_sources: sourceMessage.agentResponse.knowledge_sources ?? [],
@@ -401,9 +445,9 @@ export function Dashboard({ onNavigate }: DashboardProps) {
             })),
           escalation_reason: 'The user marked two AI responses as not helpful.',
         },
-        ticket_id: ticket?.ticket_id ?? null,
-        priority: classification?.priority ?? 'Medium',
-        category: classification?.category ?? 'Unclassified',
+        ticket_id: ticket?.ticket_id?.slice(0, 32) ?? null,
+        priority: classification?.priority?.trim().slice(0, 20) || 'Medium',
+        category: classification?.category?.trim().slice(0, 100) || 'Unclassified',
       }
 
       const created = await createHandoff(payload)

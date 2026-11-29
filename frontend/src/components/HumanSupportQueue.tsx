@@ -22,6 +22,7 @@ export function HumanSupportQueue() {
   const [error, setError] = useState<string | null>(null)
   const [lastViewedAt, setLastViewedAt] = useState<Record<string, string>>({})
   const [lastMessagePreview, setLastMessagePreview] = useState<Record<string, string>>({})
+  const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const initializedActivity = useRef(false)
   const selectedIdRef = useRef<string | null>(null)
   const previewLoadedIds = useRef(new Set<string>())
@@ -110,6 +111,7 @@ export function HumanSupportQueue() {
   function handleSelect(conversationId: string) {
     selectedIdRef.current = conversationId
     setSelectedId(conversationId)
+    setMobileChatOpen(true)
     const selected = conversations.find(
       (conversation) => conversation.conversation_id === conversationId,
     )
@@ -161,19 +163,19 @@ export function HumanSupportQueue() {
       <header className="human-support-queue__header">
         <div>
           <p className="ticket-eyebrow">SERVICE OPERATIONS</p>
-          <h2 id="human-support-title">Human Support Queue</h2>
+          <h2 id="human-support-title">Human support</h2>
         </div>
-        <span className="human-queue-refresh"><span /> Polling every 2 seconds</span>
+        <div className="human-queue-summary" aria-label="Human support metrics">
+          <span><span>Pending</span><strong>{counts.pending}</strong></span>
+          <span><span>Assigned</span><strong>{counts.assigned}</strong></span>
+          <span><span>Active</span><strong>{counts.active}</strong></span>
+          <span><span>Resolved</span><strong>{counts.resolved}</strong></span>
+          <span><span>Closed</span><strong>{counts.closed}</strong></span>
+          <span className="human-queue-refresh"><i /> Live · 2s</span>
+        </div>
       </header>
-      <div className="human-queue-summary">
-        <div><span>Pending</span><strong>{counts.pending}</strong></div>
-        <div><span>Assigned</span><strong>{counts.assigned}</strong></div>
-        <div><span>Active</span><strong>{counts.active}</strong></div>
-        <div><span>Resolved</span><strong>{counts.resolved}</strong></div>
-        <div><span>Closed</span><strong>{counts.closed}</strong></div>
-      </div>
       {error && <p className="human-admin-error" role="alert">{error}</p>}
-      <div className="human-support-queue__workspace">
+      <div className={`human-support-queue__workspace${mobileChatOpen ? ' human-support-queue__workspace--chat-open' : ''}`}>
         <HumanConversationList
           conversations={conversations}
           selectedId={selectedId}
@@ -183,12 +185,15 @@ export function HumanSupportQueue() {
           filter={filter}
           onFilterChange={setFilter}
           onSelect={handleSelect}
+          mobileChatOpen={mobileChatOpen}
         />
         <HumanConversationChat
           conversationId={selectedId}
           displayId={selectedId ? displayIdByConversationId.get(selectedId) ?? '' : ''}
           onMessagesLoaded={handleMessagesLoaded}
           onUpdated={handleUpdated}
+          mobileChatOpen={mobileChatOpen}
+          onMobileBack={() => setMobileChatOpen(false)}
         />
       </div>
     </section>

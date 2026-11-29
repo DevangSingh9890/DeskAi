@@ -14,6 +14,8 @@ interface HumanConversationChatProps {
   displayId: string
   onMessagesLoaded: (conversationId: string, messages: HumanChatMessage[]) => void
   onUpdated: () => void
+  mobileChatOpen: boolean
+  onMobileBack: () => void
 }
 
 function contextValue(context: Record<string, unknown>, key: string): unknown {
@@ -44,12 +46,14 @@ export function HumanConversationChat({
   displayId,
   onMessagesLoaded,
   onUpdated,
+  mobileChatOpen,
+  onMobileBack,
 }: HumanConversationChatProps) {
   const [detail, setDetail] = useState<HumanConversationDetail | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [mobileContextConversationId, setMobileContextConversationId] = useState<string | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const historyRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const shouldAutoScroll = useRef(true)
@@ -94,7 +98,17 @@ export function HumanConversationChat({
 
   useEffect(() => {
     shouldAutoScroll.current = true
+    setDetailsOpen(false)
   }, [conversationId])
+
+  useEffect(() => {
+    if (!detailsOpen) return
+    function handleEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') setDetailsOpen(false)
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [detailsOpen])
 
   const currentDetail =
     detail?.conversation.conversation_id === conversationId ? detail : null
@@ -111,7 +125,6 @@ export function HumanConversationChat({
     return <section className="human-conversation-empty">Select a conversation to view its history.</section>
   }
   const activeConversationId = conversationId
-  const showMobileContext = mobileContextConversationId === activeConversationId
 
   async function handleAccept() {
     setBusy(true)
@@ -194,6 +207,20 @@ export function HumanConversationChat({
   const troubleshooting = conversation
     ? contextValue(conversation.context, 'troubleshooting')
     : null
+  const subcategory =
+    classification && typeof classification === 'object'
+      ? contextValue(classification as Record<string, unknown>, 'subcategory')
+      : null
+  const escalationInfo =
+    troubleshooting && typeof troubleshooting === 'object'
+      ? contextValue(troubleshooting as Record<string, unknown>, 'escalation_recommendation')
+      : troubleshooting
+  const transferInfo = conversation
+    ? contextValue(conversation.context, 'transfer_information') ??
+      contextValue(conversation.context, 'transfer') ??
+      contextValue(conversation.context, 'escalation_reason') ??
+      'Transferred from DeskAI'
+    : '—'
   const initialHistoryEnd = messages.findIndex(
     (message) =>
       message.sender_type === 'system' &&
@@ -225,41 +252,46 @@ export function HumanConversationChat({
   })
 
   return (
-    <section className="human-conversation-chat" aria-label="Human support chat window">
+    <section className={`human-conversation-chat${mobileChatOpen ? ' human-conversation-chat--mobile-open' : ''}`} aria-label="Human support chat window">
       <div className="human-conversation-chat__main">
         <header className="human-conversation-chat__header">
-          <div>
+          <button
+            type="button"
+            className="human-conversation-chat__back"
+            aria-label="Back to queue"
+            onClick={onMobileBack}
+          >
+            ←
+          </button>
+          <div className="human-conversation-chat__title">
             <p className="ticket-eyebrow">HUMAN SUPPORT</p>
             <h3>{displayId}</h3>
             <p>
-              {conversation?.category ?? 'Loading'} · {conversation?.priority ?? '—'} priority ·{' '}
-              {conversation?.status ?? 'Loading status'}
+              {conversation?.category ?? 'Loading'}
               {' · '}Assigned to {conversation?.assigned_agent ?? '—'}
             </p>
           </div>
-          {conversation?.status === 'Pending' || conversation?.status === 'Waiting' ? (
-            <button type="button" disabled={busy} onClick={() => void handleAccept()}>
-              {busy ? 'Accepting…' : 'Accept Conversation'}
+          <div className="human-conversation-chat__actions">
+            {conversation?.status === 'Pending' || conversation?.status === 'Waiting' ? (
+              <button type="button" disabled={busy} onClick={() => void handleAccept()}>
+                {busy ? 'Accepting…' : 'Accept'}
+              </button>
+            ) : conversation &&
+              conversation.status !== 'Resolved' &&
+              conversation.status !== 'Closed' ? (
+              <button className="human-resolve-button" type="button" disabled={busy} onClick={() => void handleResolve()}>
+                Resolve
+              </button>
+            ) : null}
+            <button
+              className="human-conversation-chat__details-button"
+              type="button"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen(true)}
+            >
+              <span aria-hidden="true">ⓘ</span> Details
             </button>
-          ) : conversation &&
-            conversation.status !== 'Resolved' &&
-            conversation.status !== 'Closed' ? (
-            <button className="human-resolve-button" type="button" disabled={busy} onClick={() => void handleResolve()}>
-              Resolve
-            </button>
-          ) : null}
-          <button
-            className="human-conversation-chat__context-toggle"
-            type="button"
-            aria-expanded={showMobileContext}
-            onClick={() =>
-              setMobileContextConversationId((current) =>
-                current === activeConversationId ? null : activeConversationId,
-              )
-            }
-          >
-            {showMobileContext ? 'Hide details' : 'Case details'}
-          </button>
+          </div>
         </header>
         {error && <p className="human-admin-error" role="alert">{error}</p>}
         <div
@@ -269,10 +301,27 @@ export function HumanConversationChat({
           aria-live="polite"
         >
           {renderedMessages.map(({ message, role, grouped }) => (
+            role === 'system' ? (
+              <div className="human-admin-system-event" key={message.id}>
+                <span>{message.message}</span>
+                <time dateTime={message.created_at}>
+                  {new Date(message.created_at).toLocaleTimeString([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })}
+                </time>
+              </div>
+            ) : (
             <article
               className={`human-admin-message human-admin-message--${role}${grouped ? ' human-admin-message--grouped' : ''}`}
               key={message.id}
             >
+              {!grouped && (
+                <span className={`human-admin-avatar human-admin-avatar--${role}`} aria-hidden="true">
+                  {role === 'ai' ? 'AI' : role === 'agent' ? 'SE' : 'U'}
+                </span>
+              )}
+              <div className="human-admin-message__content">
               <div className="human-admin-message__byline">
                 <strong>
                   {role === 'ai'
@@ -294,7 +343,9 @@ export function HumanConversationChat({
                 </time>
               </div>
               <p>{message.message}</p>
+              </div>
             </article>
+            )
           ))}
           {!currentDetail && <p className="human-queue-empty">Loading conversation…</p>}
           <div ref={endRef} />
@@ -305,83 +356,82 @@ export function HumanConversationChat({
           conversation.status !== 'Pending' &&
           conversation.status !== 'Waiting' && (
             <form className="human-admin-composer" onSubmit={(event) => void handleSubmit(event)}>
-              <textarea
-                aria-label="Reply to user"
-                placeholder="Write a reply…"
-                value={draft}
-                maxLength={4000}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={handleComposerKeyDown}
-                rows={2}
-                disabled={busy}
-              />
-              <button type="submit" disabled={!draft.trim() || busy}>
-                {busy ? 'Sending…' : 'Send reply'}
-              </button>
+              <div className="human-admin-composer__box">
+                <button type="button" className="human-admin-composer__attach" aria-label="Attach file" title="Attachment support is managed by the existing chat workflow" disabled>
+                  <span aria-hidden="true">＋</span>
+                </button>
+                <textarea
+                  aria-label="Reply to user"
+                  placeholder="Write a reply…"
+                  value={draft}
+                  maxLength={4000}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={handleComposerKeyDown}
+                  rows={1}
+                  disabled={busy}
+                />
+                <button type="submit" className="human-admin-composer__send" disabled={!draft.trim() || busy}>
+                  {busy ? 'Sending…' : 'Send'}
+                </button>
+              </div>
               <span className="human-admin-composer__hint">Enter to send · Shift + Enter for a new line</span>
             </form>
           )}
       </div>
+      <div
+        className={`human-details-backdrop${detailsOpen ? ' human-details-backdrop--open' : ''}`}
+        aria-hidden="true"
+        onClick={() => setDetailsOpen(false)}
+      />
       <aside
-        className={`human-conversation-context${showMobileContext ? ' human-conversation-context--mobile-open' : ''}`}
-        aria-label="Case details and insights"
+        className={`human-details-drawer${detailsOpen ? ' human-details-drawer--open' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Case details"
+        aria-hidden={!detailsOpen}
       >
-        <header className="human-conversation-context__header">
+        <header className="human-details-drawer__header">
           <div>
             <p className="ticket-eyebrow">CASE OVERVIEW</p>
-            <h4>Current case</h4>
+            <h4>Details</h4>
           </div>
-          {conversation && (
-            <span className={`human-status-label human-status-label--${conversation.status.toLowerCase().replace(' ', '-')}`}>
-              {conversation.status === 'Waiting' ? 'Pending' : conversation.status}
-            </span>
-          )}
+          <button type="button" aria-label="Close details" onClick={() => setDetailsOpen(false)}>×</button>
         </header>
-        <section className="human-context-group">
-          <h5>Case &amp; transfer</h5>
-          <dl>
-            <div><dt>SR Number</dt><dd>{displayId}</dd></div>
-            <div><dt>Ticket ID</dt><dd>{conversation?.ticket_id ?? 'No linked ticket'}</dd></div>
-            <div><dt>Category</dt><dd>{conversation?.category ?? '—'}</dd></div>
-            <div><dt>Priority</dt><dd>{conversation?.priority ?? '—'}</dd></div>
-            <div><dt>Status</dt><dd>{conversation?.status ?? '—'}</dd></div>
-            <div><dt>Assigned to</dt><dd>{conversation?.assigned_agent ?? 'Unassigned'}</dd></div>
-            <div><dt>Created</dt><dd>{conversation ? new Date(conversation.created_at).toLocaleString() : '—'}</dd></div>
-            <div><dt>Last updated</dt><dd>{conversation ? new Date(conversation.updated_at).toLocaleString() : '—'}</dd></div>
-          </dl>
-        </section>
-        <section className="human-context-group">
-          <h5>Case insights</h5>
-          <dl>
-            <div>
-              <dt>Summary</dt>
-              <dd>
-                {formatContextValue(conversation?.context.summary, 'No summary available')}
-              </dd>
-            </div>
-            <div><dt>Classification</dt><dd>{formatContextValue(classification, 'Not available')}</dd></div>
-            <div><dt>Knowledge references</dt><dd>{Array.isArray(knowledgeSources) && knowledgeSources.length ? knowledgeSources.join(', ') : 'None retrieved'}</dd></div>
-            <div><dt>Search results</dt><dd>
-              {Array.isArray(conversation?.context.knowledge_results)
-                ? `${conversation.context.knowledge_results.length} retrieved result(s)`
-                : 'No retrieved results'}
-            </dd></div>
-            <div><dt>Troubleshooting</dt><dd>{formatContextValue(troubleshooting, 'No troubleshooting summary')}</dd></div>
-            <div><dt>Case status</dt><dd>{formatContextValue(ticketData, 'No ticket data')}</dd></div>
-          </dl>
-        </section>
-        {conversation && Boolean(conversation.context.conversation_history) && (
-          <details>
-            <summary>Full AI conversation snapshot</summary>
-            <pre>{JSON.stringify(conversation.context.conversation_history, null, 2)}</pre>
-          </details>
-        )}
-        {conversation && Boolean(conversation.context.knowledge_results) && (
-          <details>
-            <summary>Knowledge search results</summary>
-            <pre>{JSON.stringify(conversation.context.knowledge_results, null, 2)}</pre>
-          </details>
-        )}
+        <div className="human-details-drawer__body">
+          <section className="human-details-card">
+            <h5>Ticket</h5>
+            <dl>
+              <div><dt>Ticket number</dt><dd>{displayId}</dd></div>
+              <div><dt>Ticket ID</dt><dd>{conversation?.ticket_id ?? 'No linked ticket'}</dd></div>
+              <div><dt>Category</dt><dd>{conversation?.category ?? '—'}</dd></div>
+              <div><dt>Subcategory</dt><dd>{formatContextValue(subcategory, '—')}</dd></div>
+              <div><dt>Priority</dt><dd>{conversation?.priority ?? '—'}</dd></div>
+              <div><dt>Status</dt><dd>{conversation?.status === 'Waiting' ? 'Pending' : conversation?.status ?? '—'}</dd></div>
+              <div><dt>Assigned engineer</dt><dd>{conversation?.assigned_agent ?? 'Unassigned'}</dd></div>
+              <div><dt>Created date</dt><dd>{conversation ? new Date(conversation.created_at).toLocaleString() : '—'}</dd></div>
+            </dl>
+          </section>
+          <section className="human-details-card">
+            <h5>Classification</h5>
+            <dl>
+              <div><dt>Type</dt><dd>{formatContextValue(classification, 'Not available')}</dd></div>
+              <div><dt>Knowledge references</dt><dd>{Array.isArray(knowledgeSources) && knowledgeSources.length ? knowledgeSources.join(', ') : 'None retrieved'}</dd></div>
+            </dl>
+          </section>
+          <section className="human-details-card">
+            <h5>Escalation information</h5>
+            <dl>
+              <div><dt>Escalation</dt><dd>{formatContextValue(escalationInfo, 'No escalation information')}</dd></div>
+            </dl>
+          </section>
+          <section className="human-details-card">
+            <h5>Transfer information</h5>
+            <dl>
+              <div><dt>Transfer</dt><dd>{formatContextValue(transferInfo, 'No transfer information')}</dd></div>
+              <div><dt>Case status</dt><dd>{formatContextValue(ticketData, 'No ticket data')}</dd></div>
+            </dl>
+          </section>
+        </div>
       </aside>
     </section>
   )

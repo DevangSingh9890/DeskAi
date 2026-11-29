@@ -71,10 +71,34 @@ export function getHandoffErrorMessage(error: unknown): string {
     'data' in error.response &&
     typeof error.response.data === 'object' &&
     error.response.data !== null &&
-    'detail' in error.response.data &&
-    typeof error.response.data.detail === 'string'
+    'detail' in error.response.data
   ) {
-    return error.response.data.detail
+    const detail: unknown = error.response.data.detail
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+      const messages = detail.flatMap((item: unknown) => {
+        if (typeof item !== 'object' || item === null || !('msg' in item)) {
+          return []
+        }
+        const message = typeof item.msg === 'string' ? item.msg : ''
+        if (!message) return []
+        const location =
+          'loc' in item && Array.isArray(item.loc)
+            ? item.loc.filter(
+                (part: unknown): part is string | number =>
+                  typeof part === 'string' || typeof part === 'number',
+              )
+            : []
+        const field = location.slice(1).join('.')
+        return [field ? `${field}: ${message}` : message]
+      })
+      if (messages.length) {
+        return `The transfer request was rejected: ${messages.join('; ')}`
+      }
+    }
+  }
+  if (axios.isAxiosError(error) && !error.response) {
+    return 'Could not reach the human support service. Check your connection and try again.'
   }
   return 'Human support is unavailable right now. Please try again.'
 }
