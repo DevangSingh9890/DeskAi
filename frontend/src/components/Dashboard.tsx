@@ -158,7 +158,6 @@ interface LocalConversation {
 export function Dashboard({ onNavigate }: DashboardProps) {
   const [handoffConversationId, setHandoffConversationId] = useState<string | null>(null)
   const [handoffDisplayId, setHandoffDisplayId] = useState<string | null>(null)
-  const [handoffRestored, setHandoffRestored] = useState(false)
   const [showHandoffPopup, setShowHandoffPopup] = useState(false)
   const [isHandoffPending, setIsHandoffPending] = useState(false)
   const [handoffError, setHandoffError] = useState<string | null>(null)
@@ -222,7 +221,6 @@ export function Dashboard({ onNavigate }: DashboardProps) {
           clearStoredConversation()
           return
         }
-        setHandoffRestored(true)
         setHandoffConversationId(savedConversationId)
         setHandoffDisplayId(formatServiceRequestId(detail.conversation.id))
       } catch (error: unknown) {
@@ -457,7 +455,6 @@ export function Dashboard({ onNavigate }: DashboardProps) {
       )
       setHandoffConversationId(created.conversation_id)
       setHandoffDisplayId(formatServiceRequestId(created.id))
-      setHandoffRestored(false)
       setShowHandoffPopup(true)
       setMessages((currentMessages) =>
         currentMessages.map((message) =>
@@ -496,7 +493,6 @@ export function Dashboard({ onNavigate }: DashboardProps) {
       currentId === conversationId ? null : currentId,
     )
     setHandoffDisplayId(null)
-    setHandoffRestored(false)
     setShowHandoffPopup(false)
   }, [])
 
@@ -643,16 +639,6 @@ export function Dashboard({ onNavigate }: DashboardProps) {
             </div>
           </div>
 
-          <div className="app-sidebar-section app-quick-actions">
-            <p className="app-sidebar-label">QUICK ACTIONS</p>
-            <button type="button" onClick={() => setDraft('I need help connecting to the VPN.')}>
-              <span aria-hidden="true">⌁</span> Troubleshoot an issue
-            </button>
-            <button type="button" onClick={() => setDraft('I have a question about my account.')}>
-              <span aria-hidden="true">✦</span> Ask DeskAI
-            </button>
-          </div>
-
           <div className="app-sidebar-footer">
             <span className="workspace-avatar workspace-avatar--sidebar">D</span>
             <div><strong>Demo workspace</strong><span>Service desk</span></div>
@@ -660,10 +646,13 @@ export function Dashboard({ onNavigate }: DashboardProps) {
           </div>
         </aside>
 
-        <div className="dashboard-workspace dashboard-workspace--chat-only">
+        <div
+          className={`dashboard-workspace dashboard-workspace--chat-only${handoffConversationId ? ' dashboard-workspace--escalated' : ''}`}
+        >
           <main className="chat-workspace">
               <ChatContainer
                 messages={messages}
+                historyMode={handoffConversationId !== null}
                 isLoading={isChatLoading}
                 error={chatError}
                 onSelectSuggestion={setDraft}
@@ -677,30 +666,34 @@ export function Dashboard({ onNavigate }: DashboardProps) {
                 handoffError={handoffError}
                 handoffExists={handoffConversationId !== null}
               />
-              <ChatInput
-                value={draft}
-                isLoading={isChatLoading}
-                onChange={setDraft}
-                onSubmit={handleSend}
-              />
-              <p className="composer-privacy">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <rect x="3.5" y="7" width="9" height="7" rx="1.5" />
-                  <path d="M5.5 7V5a2 2 0 0 1 4 0v2" />
-                </svg>
-                DeskAI can make mistakes. Check important information.
-              </p>
+              {!handoffConversationId && (
+                <>
+                  <ChatInput
+                    value={draft}
+                    isLoading={isChatLoading}
+                    onChange={setDraft}
+                    onSubmit={handleSend}
+                  />
+                  <p className="composer-privacy">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="3.5" y="7" width="9" height="7" rx="1.5" />
+                      <path d="M5.5 7V5a2 2 0 0 1 4 0v2" />
+                    </svg>
+                    DeskAI can make mistakes. Check important information.
+                  </p>
+                </>
+              )}
           </main>
+          {handoffConversationId && (
+            <HumanChatWidget
+              conversationId={handoffConversationId}
+              embedded
+              onClosed={handleHandoffClosed}
+            />
+          )}
         </div>
       </div>
 
-      {handoffConversationId && (
-        <HumanChatWidget
-          conversationId={handoffConversationId}
-          initiallyMinimized={handoffRestored}
-          onClosed={handleHandoffClosed}
-        />
-      )}
       {showHandoffPopup && handoffConversationId && handoffDisplayId && (
         <HumanSupportPopup
           displayId={handoffDisplayId}

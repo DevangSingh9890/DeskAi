@@ -10,19 +10,23 @@ import { formatServiceRequestId } from '../utils/handoff'
 
 interface HumanChatWidgetProps {
   conversationId: string
+  embedded?: boolean
   initiallyMinimized?: boolean
   onClosed: (conversationId: string) => void
 }
 
 export function HumanChatWidget({
   conversationId,
+  embedded = false,
   initiallyMinimized = false,
   onClosed,
 }: HumanChatWidgetProps) {
   const [conversation, setConversation] = useState<HumanConversation | null>(null)
   const [messages, setMessages] = useState<HumanChatMessage[]>([])
   const [draft, setDraft] = useState('')
-  const [minimized, setMinimized] = useState(initiallyMinimized)
+  const [minimized, setMinimized] = useState(
+    embedded ? false : initiallyMinimized,
+  )
   const [error, setError] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
@@ -126,7 +130,7 @@ export function HumanChatWidget({
     }
   }
 
-  if (minimized) {
+  if (minimized && !embedded) {
     return (
       <button
         className="human-chat-launcher"
@@ -142,20 +146,26 @@ export function HumanChatWidget({
   }
 
   return (
-    <section className="human-chat-widget" aria-label="Human support chat">
+    <section
+      className={`human-chat-widget${embedded ? ' human-chat-widget--embedded' : ''}`}
+      aria-label="Human support chat"
+    >
       <header className="human-chat-widget__header">
         <div>
           <strong>Human Support</strong>
           <span>{conversation?.assigned_agent ?? 'Waiting for an engineer'}</span>
         </div>
-        <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize support chat">−</button>
+        {!embedded && (
+          <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize support chat">−</button>
+        )}
       </header>
       <div className="human-chat-widget__status">
         <span className={`human-status-dot human-status-dot--${conversation?.status === 'Resolved' ? 'resolved' : 'active'}`} />
         {conversation?.status === 'Pending' || conversation?.status === 'Waiting'
           ? 'Waiting for Human Support Engineer'
           : conversation?.status ?? 'Connecting'}
-        <small>{displayId}</small>
+        <small>Request {displayId}</small>
+        {conversation?.ticket_id && <small>Ticket {conversation.ticket_id}</small>}
       </div>
       <div
         className="human-chat-widget__messages"

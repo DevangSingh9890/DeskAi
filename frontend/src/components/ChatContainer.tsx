@@ -4,6 +4,7 @@ import { MessageBubble } from './MessageBubble'
 
 interface ChatContainerProps {
   messages: ChatMessage[]
+  historyMode?: boolean
   isLoading: boolean
   error: string | null
   onSelectSuggestion: (value: string) => void
@@ -53,6 +54,7 @@ function ThinkingIndicator() {
 
 export function ChatContainer({
   messages,
+  historyMode = false,
   isLoading,
   error,
   onSelectSuggestion,
@@ -98,8 +100,11 @@ export function ChatContainer({
             </svg>
           </span>
           <div>
-            <h2>DeskAI Assistant</h2>
-            <p><span className="status-dot" /> Ready to help</p>
+            <h2>{historyMode ? 'AI Conversation History' : 'DeskAI Assistant'}</h2>
+            <p>
+              <span className="status-dot" />
+              {historyMode ? 'Transferred to Human Support' : 'Ready to help'}
+            </p>
           </div>
         </div>
         <span className="conversation-secure">
