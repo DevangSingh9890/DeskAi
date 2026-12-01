@@ -10,6 +10,7 @@ from app.models.document import (
     to_document_job_response,
 )
 from app.services.file_service import (
+    DuplicateDocumentError,
     DocumentNotFoundError,
     DocumentStorageError,
     InvalidDocumentError,
@@ -69,6 +70,11 @@ def upload_document(
                     stage="queued",
                     error=error,
                 )
+    except DuplicateDocumentError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     except InvalidDocumentError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

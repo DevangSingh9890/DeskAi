@@ -1,11 +1,14 @@
+import hashlib
 import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
+from typing import BinaryIO
 from uuid import UUID, uuid4
 
 from fastapi import UploadFile
+from filelock import FileLock
 from pydantic import ValidationError
 
 from app.models.document import (
@@ -23,6 +26,10 @@ CHUNK_SIZE = 1024 * 1024
 
 
 class InvalidDocumentError(ValueError):
+    pass
+
+
+class DuplicateDocumentError(InvalidDocumentError):
     pass
 
 
@@ -117,6 +124,40 @@ def _read_document(metadata_path: Path) -> Document:
     return document
 
 
+def _hash_stream(stream: BinaryIO) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := stream.read(CHUNK_SIZE):
+        digest.update(chunk)
+        size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _has_duplicate_content(content_hash: str) -> bool:
+    for metadata_path in UPLOADS_DIR.glob("*.json"):
+        document = _read_document(metadata_path)
+        document_path = _document_path(document)
+        if not document_path.is_file():
+            continue
+
+        stored_hash = document.content_hash
+        if stored_hash is None:
+            try:
+                with document_path.open("rb") as stored_file:
+                    stored_hash, _ = _hash_stream(stored_file)
+            except OSError as exc:
+                logger.exception(
+                    "Could not check stored document content: id=%s", document.id
+                )
+                raise DocumentStorageError(
+                    "Stored documents could not be checked for duplicates."
+                ) from exc
+
+        if stored_hash == content_hash:
+            return True
+    return False
+
+
 def save_document(upload: UploadFile) -> Document:
     save_started = perf_counter()
     original_filename = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
@@ -128,36 +169,49 @@ def save_document(upload: UploadFile) -> Document:
         raise InvalidDocumentError("Only PDF, DOCX, and TXT files are supported.")
 
     ensure_uploads_dir()
+    try:
+        content_hash, size = _hash_stream(upload.file)
+        upload.file.seek(0)
+    except OSError as exc:
+        logger.exception("Could not read uploaded document: %s", original_filename)
+        raise DocumentStorageError(
+            "The uploaded document could not be checked for duplicates."
+        ) from exc
+
+    if size == 0:
+        raise InvalidDocumentError("The uploaded file is empty.")
+
     document_id = str(uuid4())
     document = UPLOADS_DIR / f"{document_id}{extension}"
     metadata = _metadata_path(document_id)
     temporary_metadata = UPLOADS_DIR / f".{document_id}.json.tmp"
-    size = 0
 
     try:
-        with document.open("xb") as destination:
-            while chunk := upload.file.read(CHUNK_SIZE):
-                destination.write(chunk)
-                size += len(chunk)
+        with FileLock(str(UPLOADS_DIR / ".upload.lock")):
+            if _has_duplicate_content(content_hash):
+                raise DuplicateDocumentError(
+                    "This document already exists in the Knowledge Base."
+                )
 
-        if size == 0:
-            raise InvalidDocumentError("The uploaded file is empty.")
+            with document.open("xb") as destination:
+                while chunk := upload.file.read(CHUNK_SIZE):
+                    destination.write(chunk)
 
-        result = Document(
-            id=document_id,
-            filename=original_filename,
-            size=size,
-            uploaded_at=datetime.now(timezone.utc),
-        )
-        temporary_metadata.write_text(
-            result.model_dump_json(),
-            encoding="utf-8",
-        )
-        os.replace(temporary_metadata, metadata)
-    except InvalidDocumentError:
-        document.unlink(missing_ok=True)
+            result = Document(
+                id=document_id,
+                filename=original_filename,
+                size=size,
+                uploaded_at=datetime.now(timezone.utc),
+                content_hash=content_hash,
+            )
+            temporary_metadata.write_text(
+                result.model_dump_json(),
+                encoding="utf-8",
+            )
+            os.replace(temporary_metadata, metadata)
+    except DuplicateDocumentError:
         raise
-    except OSError as exc:
+    except (OSError, ValidationError) as exc:
         document.unlink(missing_ok=True)
         temporary_metadata.unlink(missing_ok=True)
         logger.exception("Could not store uploaded document: %s", original_filename)

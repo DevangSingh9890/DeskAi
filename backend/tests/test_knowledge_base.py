@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -107,6 +109,72 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
             "Only PDF, DOCX, and TXT files are supported.",
         )
 
+    def test_upload_rejects_duplicate_content_with_a_different_filename(self) -> None:
+        content = b"same document contents"
+        first_response = self.client.post(
+            "/api/documents/upload",
+            files={"file": ("knowledge.pdf", content, "application/pdf")},
+        )
+        self.assertEqual(first_response.status_code, 201)
+        self.worker_mock.assert_called_once_with(
+            first_response.json()["document_id"]
+        )
+
+        duplicate_response = self.client.post(
+            "/api/documents/upload",
+            files={"file": ("knowledge_v2.txt", content, "text/plain")},
+        )
+
+        self.assertEqual(duplicate_response.status_code, 409)
+        self.assertEqual(
+            duplicate_response.json()["detail"],
+            "This document already exists in the Knowledge Base.",
+        )
+        self.assertEqual(len(self.client.get("/api/documents").json()), 1)
+        self.worker_mock.assert_called_once()
+
+    def test_upload_detects_legacy_documents_without_a_stored_hash(self) -> None:
+        content = b"legacy document contents"
+        first_response = self.client.post(
+            "/api/documents/upload",
+            files={"file": ("legacy.txt", content, "text/plain")},
+        )
+        document_id = first_response.json()["document_id"]
+        metadata_path = self.uploads_dir / f"{document_id}.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata.pop("content_hash")
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+
+        duplicate_response = self.client.post(
+            "/api/documents/upload",
+            files={"file": ("renamed.txt", content, "text/plain")},
+        )
+
+        self.assertEqual(duplicate_response.status_code, 409)
+        self.assertEqual(len(self.client.get("/api/documents").json()), 1)
+        self.worker_mock.assert_called_once()
+
+    def test_concurrent_uploads_cannot_store_duplicate_content(self) -> None:
+        content = b"concurrent duplicate contents"
+
+        def upload(filename: str):
+            return self.client.post(
+                "/api/documents/upload",
+                files={"file": (filename, content, "text/plain")},
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            responses = list(
+                executor.map(upload, ("concurrent-a.txt", "concurrent-b.txt"))
+            )
+
+        self.assertEqual(
+            sorted(response.status_code for response in responses),
+            [201, 409],
+        )
+        self.assertEqual(len(self.client.get("/api/documents").json()), 1)
+        self.worker_mock.assert_called_once()
+
     def test_interrupted_indexing_is_reported_as_failed(self) -> None:
         upload_response = self.client.post(
             "/api/documents/upload",
@@ -124,13 +192,14 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
     def test_missing_stored_file_does_not_block_recovery_of_other_documents(
         self,
     ) -> None:
+        content = b"document content"
         missing_file_upload = self.client.post(
             "/api/documents/upload",
-            files={"file": ("missing.txt", b"document content")},
+            files={"file": ("missing.txt", content)},
         )
         pending_upload = self.client.post(
             "/api/documents/upload",
-            files={"file": ("pending.txt", b"document content")},
+            files={"file": ("pending.txt", b"other document content")},
         )
         missing_id = missing_file_upload.json()["document_id"]
         pending_id = pending_upload.json()["document_id"]
@@ -150,7 +219,13 @@ class KnowledgeBaseRouteTests(unittest.TestCase):
             with self.subTest(filename=filename):
                 response = self.client.post(
                     "/api/documents/upload",
-                    files={"file": (filename, b"document content")},
+                    files={
+                        "file": (
+                            filename,
+                            filename.encode(),
+                            "application/octet-stream",
+                        )
+                    },
                 )
 
                 self.assertEqual(response.status_code, 201)

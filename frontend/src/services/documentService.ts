@@ -103,6 +103,12 @@ export async function deleteDocument(documentId: string): Promise<void> {
 export function getDocumentErrorMessage(error: unknown): string {
   if (axios.isAxiosError<{ detail?: string | { stage?: string; error?: string } }>(error)) {
     const detail = error.response?.data.detail
+    if (
+      error.response?.status === 409 &&
+      detail === 'This document already exists in the Knowledge Base.'
+    ) {
+      return 'Duplicate file detected. This document already exists in the Knowledge Base. No further processing will occur.'
+    }
     if (typeof detail === 'string') return detail
     if (detail?.error) {
       return detail.stage

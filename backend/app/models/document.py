@@ -22,6 +22,7 @@ class Document(BaseModel):
     filename: str
     size: int
     uploaded_at: datetime
+    content_hash: str | None = None
     ingestion_status: IngestionStatus = "Uploaded"
     indexed_chunks: int = Field(default=0, ge=0)
     processing_stage: IngestionStage | None = None
