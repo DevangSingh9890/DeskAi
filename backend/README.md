@@ -4,6 +4,15 @@ FastAPI backend for DeskAI. Chat generation uses Groq. Knowledge-base documents
 are chunked and embedded locally with Sentence Transformers, then stored in a
 persistent ChromaDB collection for semantic retrieval.
 
+The RAG implementation is organized under `app/services/rag_service/`.
+`rag_pipeline.py` exposes `ingestion_pipeline` for processing a saved document
+and `retrieval_pipeline` for query embedding, similarity search, and the
+existing relevance filtering. Upload validation and persistence remain in the
+file service; the existing `process_document_ingestion` and `search_knowledge`
+entry points delegate to these pipelines for compatibility. Retrieved chunks
+retain their existing response shape, and chat context formatting is centralized
+in `build_retrieval_context`.
+
 ## Requirements
 
 - Python 3.10 or newer

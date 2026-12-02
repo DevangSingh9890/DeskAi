@@ -893,77 +893,15 @@ def ingest_document(document: Document, *, force: bool = False) -> Document:
 
 
 def process_document_ingestion(document_id: str, *, force: bool = False) -> None:
-    if _defer_ingestion_while_warming(document_id, force=force):
-        return
-    try:
-        document = get_document(document_id)
-        ingest_document(document, force=force)
-    except DocumentNotFoundError:
-        logger.warning("Queued document no longer exists: id=%s", document_id)
-    except IngestionStageError:
-        logger.error("Indexing failed id=%s", document_id)
-    except Exception as exc:
-        logger.exception("Unexpected indexing failure id=%s", document_id)
-        try:
-            update_document_ingestion(
-                document_id,
-                "Failed",
-                processing_stage="indexing",
-                processing_error=str(exc).strip() or type(exc).__name__,
-            )
-        except DocumentStorageError:
-            logger.exception(
-                "Could not persist indexing failure status id=%s", document_id
-            )
+    from app.services.rag_service.rag_pipeline import ingestion_pipeline
+
+    ingestion_pipeline(document_id, force=force)
 
 
 def search_knowledge(query: str, top_k: int = 4) -> list[dict[str, Any]]:
-    retrieval_started = perf_counter()
-    try:
-        embeddings = _get_embeddings()
-        embedding_started = perf_counter()
-        try:
-            embedding = embeddings.embed_query(query)
-        finally:
-            logger.info(
-                "Embedding: %.3fs operation=query",
-                perf_counter() - embedding_started,
-            )
-        store = _get_store()
-        chroma_search_started = perf_counter()
-        try:
-            matches = store.similarity_search_by_vector_with_relevance_scores(
-                embedding=embedding,
-                k=top_k,
-            )
-        finally:
-            logger.info(
-                "Chroma retrieval time: %.3f seconds",
-                perf_counter() - chroma_search_started,
-            )
-    except VectorStoreError:
-        raise
-    except Exception as exc:
-        logger.exception("Semantic search failed")
-        raise VectorStoreError("Semantic search is unavailable.") from exc
-    finally:
-        logger.info(
-            "Retrieval duration seconds=%.3f", perf_counter() - retrieval_started
-        )
+    from app.services.rag_service.rag_pipeline import retrieval_pipeline
 
-    return [
-        {
-            "content": document.page_content,
-            "metadata": {
-                key: document.metadata[key]
-                for key in ("filename", "document_id", "chunk_id")
-                if key in document.metadata
-            },
-            "score": float(score),
-        }
-        for document, score in matches
-        if score >= settings.RAG_RELEVANCE_THRESHOLD
-    ]
+    return retrieval_pipeline(query, top_k=top_k)
 
 
 def delete_document_vectors(document_id: str) -> int:

@@ -33,6 +33,7 @@ from app.services.rag_service import (
     search_knowledge,
     warm_up_embedding_service,
 )
+from app.services.rag_service.rag_pipeline import build_retrieval_context
 from app.services.ticket_service import TicketServiceError
 
 logger = logging.getLogger(__name__)
@@ -136,11 +137,7 @@ def chat(request: ChatRequest) -> ChatResponse:
             classification=classification,
         )
 
-    context = "\n\n".join(
-        f"Source document: {result['metadata'].get('filename', 'Unknown')}\n"
-        f"Content: {result['content']}"
-        for result in results
-    )
+    context = build_retrieval_context(results)
     sources = list(
         dict.fromkeys(
             result["metadata"]["filename"]

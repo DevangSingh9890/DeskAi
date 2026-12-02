@@ -18,6 +18,7 @@ from langchain_core.documents import Document as LangChainDocument
 from app.main import app
 from app.services import rag_service
 from app.services.rag_service import VectorStoreError
+from app.services.rag_service.rag_pipeline import build_retrieval_context
 
 
 class FakeVectorStore:
@@ -158,6 +159,30 @@ class RagRouteTests(unittest.TestCase):
         self.assertEqual(result["metadata"]["document_id"], document_id)
         self.assertEqual(result["metadata"]["filename"], "vpn.txt")
         self.assertEqual(result["score"], 0.82)
+
+    def test_retrieval_context_format_matches_chat_prompt(self) -> None:
+        context = build_retrieval_context(
+            [
+                {
+                    "content": "VPN instructions",
+                    "metadata": {"filename": "vpn.txt"},
+                    "score": 0.9,
+                },
+                {
+                    "content": "Additional instructions",
+                    "metadata": {},
+                    "score": 0.8,
+                },
+            ]
+        )
+
+        self.assertEqual(
+            context,
+            "Source document: vpn.txt\n"
+            "Content: VPN instructions\n\n"
+            "Source document: Unknown\n"
+            "Content: Additional instructions",
+        )
 
     def test_irrelevant_results_are_filtered_and_empty_queries_rejected(self) -> None:
         self.store.search_results = [
