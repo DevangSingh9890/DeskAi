@@ -1,1 +1,10 @@
-export type AppRoute = '/' | '/login' | '/assistant' | '/admin'
+export type AppRoute =
+  | '/'
+  | '/login'
+  | '/assistant'
+  | '/dashboard'
+  | '/admin'
+  | '/admin/ticket-center'
+  | '/admin/analytics'
+  | '/admin/human-support'
+  | '/admin/knowledge-base'

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnalyticsDashboard } from '../components/AnalyticsDashboard'
 import { preloadAnalyticsCharts } from '../components/analyticsChartsLoader'
 import { HumanSupportQueue } from '../components/HumanSupportQueue'
@@ -9,16 +10,46 @@ import { TicketsDashboard } from './TicketsDashboard'
 
 type AdminModule = 'tickets' | 'analytics' | 'human-support' | 'knowledge-base'
 
-const adminModules: Array<{ id: AdminModule; label: string; icon: string }> = [
-  { id: 'tickets', label: 'Ticket Center', icon: '▤' },
-  { id: 'analytics', label: 'Analytics', icon: '⌁' },
-  { id: 'human-support', label: 'Human Support', icon: '◎' },
-  { id: 'knowledge-base', label: 'Knowledge Base', icon: '▧' },
+const adminModules: Array<{
+  id: AdminModule
+  label: string
+  icon: string
+  path: string
+}> = [
+  {
+    id: 'tickets',
+    label: 'Ticket Center',
+    icon: '▤',
+    path: '/admin/ticket-center',
+  },
+  {
+    id: 'analytics',
+    label: 'Analytics',
+    icon: '⌁',
+    path: '/admin/analytics',
+  },
+  {
+    id: 'human-support',
+    label: 'Human Support',
+    icon: '◎',
+    path: '/admin/human-support',
+  },
+  {
+    id: 'knowledge-base',
+    label: 'Knowledge Base',
+    icon: '▧',
+    path: '/admin/knowledge-base',
+  },
 ]
 
 export function AdminWorkspace() {
-  const [activeModule, setActiveModule] = useState<AdminModule>('tickets')
-  const [hasVisitedAnalytics, setHasVisitedAnalytics] = useState(false)
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const activeModule =
+    adminModules.find((module) => module.path === pathname)?.id ?? 'tickets'
+  const [hasVisitedAnalytics, setHasVisitedAnalytics] = useState(
+    activeModule === 'analytics',
+  )
   const [performanceStatus, setPerformanceStatus] =
     useState<PerformanceStatus | null>(null)
 
@@ -104,8 +135,8 @@ export function AdminWorkspace() {
                 key={module.id}
                 aria-current={activeModule === module.id ? 'page' : undefined}
                 onClick={() => {
-                  setActiveModule(module.id)
                   if (module.id === 'analytics') setHasVisitedAnalytics(true)
+                  navigate(module.path)
                 }}
               >
                 <span aria-hidden="true">{module.icon}</span>
@@ -136,6 +167,9 @@ export function AdminWorkspace() {
             isActive={activeModule === 'knowledge-base'}
           />
         </main>
+        <div hidden>
+          <Outlet />
+        </div>
       </div>
     </div>
   )
