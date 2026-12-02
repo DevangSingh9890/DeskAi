@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import {
   acceptHumanConversation,
+  getCachedHumanConversation,
   getHandoffErrorMessage,
   getHumanConversation,
   resolveHumanConversation,
@@ -16,6 +17,7 @@ interface HumanConversationChatProps {
   onUpdated: () => void
   mobileChatOpen: boolean
   onMobileBack: () => void
+  isActive: boolean
 }
 
 function contextValue(context: Record<string, unknown>, key: string): unknown {
@@ -48,6 +50,7 @@ export function HumanConversationChat({
   onUpdated,
   mobileChatOpen,
   onMobileBack,
+  isActive,
 }: HumanConversationChatProps) {
   const [detail, setDetail] = useState<HumanConversationDetail | null>(null)
   const [draft, setDraft] = useState('')
@@ -66,9 +69,11 @@ export function HumanConversationChat({
     const id = conversationId
     let active = true
     let timeoutId: number | undefined
+    let firstPoll = true
     async function poll() {
       try {
-        const result = await getHumanConversation(id)
+        const result = await getHumanConversation(id, !firstPoll)
+        firstPoll = false
         if (active) {
           const pending = pendingMessages.current.get(id) ?? []
           const serverMessageIds = new Set(result.messages.map((message) => message.id))
@@ -79,14 +84,27 @@ export function HumanConversationChat({
               Date.parse(left.created_at) - Date.parse(right.created_at) ||
               left.id - right.id,
           )
-          setDetail({ ...result, messages })
+          setDetail((current) => {
+            const unchanged =
+              current?.conversation.conversation_id === id &&
+              current.conversation.updated_at === result.conversation.updated_at &&
+              current.messages.length === messages.length &&
+              current.messages.every(
+                (message, index) =>
+                  message.id === messages[index]?.id &&
+                  message.message === messages[index]?.message,
+              )
+            return unchanged ? current : { ...result, messages }
+          })
           onMessagesLoaded(id, messages)
           setError(null)
         }
       } catch (pollError: unknown) {
         if (active) setError(getHandoffErrorMessage(pollError))
       } finally {
-        if (active) timeoutId = window.setTimeout(() => void poll(), 2000)
+        if (active && isActive) {
+          timeoutId = window.setTimeout(() => void poll(), 2000)
+        }
       }
     }
     void poll()
@@ -94,7 +112,7 @@ export function HumanConversationChat({
       active = false
       if (timeoutId !== undefined) window.clearTimeout(timeoutId)
     }
-  }, [conversationId, onMessagesLoaded])
+  }, [conversationId, isActive, onMessagesLoaded])
 
   useEffect(() => {
     shouldAutoScroll.current = true
@@ -110,8 +128,13 @@ export function HumanConversationChat({
     return () => window.removeEventListener('keydown', handleEscape)
   }, [detailsOpen])
 
+  const cachedDetail = conversationId
+    ? getCachedHumanConversation(conversationId)
+    : undefined
   const currentDetail =
-    detail?.conversation.conversation_id === conversationId ? detail : null
+    detail?.conversation.conversation_id === conversationId
+      ? detail
+      : cachedDetail ?? null
   const messages = currentDetail?.messages ?? []
   const latestMessageId = messages[messages.length - 1]?.id
 

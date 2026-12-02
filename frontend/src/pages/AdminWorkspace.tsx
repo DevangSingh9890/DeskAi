@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AnalyticsDashboard } from '../components/AnalyticsDashboard'
+import { preloadAnalyticsCharts } from '../components/analyticsChartsLoader'
 import { HumanSupportQueue } from '../components/HumanSupportQueue'
 import { getPerformanceStatus } from '../services/api'
 import type { PerformanceStatus } from '../services/api'
@@ -17,10 +18,15 @@ const adminModules: Array<{ id: AdminModule; label: string; icon: string }> = [
 
 export function AdminWorkspace() {
   const [activeModule, setActiveModule] = useState<AdminModule>('tickets')
+  const [hasVisitedAnalytics, setHasVisitedAnalytics] = useState(false)
   const [performanceStatus, setPerformanceStatus] =
     useState<PerformanceStatus | null>(null)
 
   useEffect(() => {
+    void preloadAnalyticsCharts().catch((error: unknown) => {
+      console.error('Analytics charts could not be preloaded.', error)
+    })
+
     let active = true
     let timeoutId: number | undefined
 
@@ -28,7 +34,20 @@ export function AdminWorkspace() {
       try {
         const status = await getPerformanceStatus()
         if (!active) return
-        setPerformanceStatus(status)
+        setPerformanceStatus((current) => {
+          if (
+            current?.warming === status.warming &&
+            current.embedding_model_loaded === status.embedding_model_loaded &&
+            current.model === status.model &&
+            current.warmup_started_at === status.warmup_started_at &&
+            current.warmup_completed_at === status.warmup_completed_at &&
+            current.warmup_status === status.warmup_status &&
+            current.warmup_error === status.warmup_error
+          ) {
+            return current
+          }
+          return status
+        })
         if (status.warming || status.warmup_status === 'not_started') {
           timeoutId = window.setTimeout(
             () => void pollPerformanceStatus(),
@@ -84,7 +103,10 @@ export function AdminWorkspace() {
                 type="button"
                 key={module.id}
                 aria-current={activeModule === module.id ? 'page' : undefined}
-                onClick={() => setActiveModule(module.id)}
+                onClick={() => {
+                  setActiveModule(module.id)
+                  if (module.id === 'analytics') setHasVisitedAnalytics(true)
+                }}
               >
                 <span aria-hidden="true">{module.icon}</span>
                 {module.label}
@@ -99,12 +121,20 @@ export function AdminWorkspace() {
         <main
           className={`ticket-page-shell admin-workspace-main${activeModule === 'human-support' ? ' admin-workspace-main--human' : ''}`}
         >
-          {activeModule === 'tickets' && <TicketsDashboard refreshKey={0} />}
-          {activeModule === 'analytics' && <AnalyticsDashboard refreshKey={0} />}
-          {activeModule === 'human-support' && <HumanSupportQueue />}
-          {activeModule === 'knowledge-base' && (
-            <KnowledgeBasePage performanceStatus={performanceStatus} />
-          )}
+          <TicketsDashboard
+            refreshKey={0}
+            isActive={activeModule === 'tickets'}
+          />
+          <AnalyticsDashboard
+            refreshKey={0}
+            isActive={activeModule === 'analytics'}
+            hasVisited={hasVisitedAnalytics}
+          />
+          <HumanSupportQueue isActive={activeModule === 'human-support'} />
+          <KnowledgeBasePage
+            performanceStatus={performanceStatus}
+            isActive={activeModule === 'knowledge-base'}
+          />
         </main>
       </div>
     </div>

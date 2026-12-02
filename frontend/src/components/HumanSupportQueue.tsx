@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   getHandoffErrorMessage,
+  getCachedHumanConversations,
   getHumanConversation,
   getHumanConversations,
 } from '../services/handoffService'
@@ -13,8 +14,39 @@ import { formatServiceRequestId } from '../utils/handoff'
 import { HumanConversationChat } from './HumanConversationChat'
 import { HumanConversationList } from './HumanConversationList'
 
-export function HumanSupportQueue() {
-  const [conversations, setConversations] = useState<HumanConversationSummary[]>([])
+interface HumanSupportQueueProps {
+  isActive: boolean
+}
+
+function areConversationsEqual(
+  current: HumanConversationSummary[],
+  next: HumanConversationSummary[],
+): boolean {
+  return (
+    current.length === next.length &&
+    current.every((conversation, index) => {
+      const updated = next[index]
+      return (
+        conversation.id === updated?.id &&
+        conversation.conversation_id === updated.conversation_id &&
+        conversation.ticket_id === updated.ticket_id &&
+        conversation.status === updated.status &&
+        conversation.priority === updated.priority &&
+        conversation.category === updated.category &&
+        conversation.assigned_agent === updated.assigned_agent &&
+        conversation.created_at === updated.created_at &&
+        conversation.updated_at === updated.updated_at
+      )
+    })
+  )
+}
+
+export const HumanSupportQueue = memo(function HumanSupportQueue({
+  isActive,
+}: HumanSupportQueueProps) {
+  const [conversations, setConversations] = useState<HumanConversationSummary[]>(
+    () => getCachedHumanConversations() ?? [],
+  )
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [filter, setFilter] = useState<
     'All' | Exclude<HumanConversationStatus, 'Waiting'>
@@ -26,6 +58,14 @@ export function HumanSupportQueue() {
   const initializedActivity = useRef(false)
   const selectedIdRef = useRef<string | null>(null)
   const previewLoadedIds = useRef(new Set<string>())
+  const isMounted = useRef(false)
+
+  useEffect(() => {
+    isMounted.current = true
+    return () => {
+      isMounted.current = false
+    }
+  }, [])
 
   const handleMessagesLoaded = useCallback(
     (conversationId: string, messages: HumanChatMessage[]) => {
@@ -43,11 +83,15 @@ export function HumanSupportQueue() {
   useEffect(() => {
     let active = true
     let timeoutId: number | undefined
+    let firstPoll = true
     async function poll() {
       try {
-        const result = await getHumanConversations()
+        const result = await getHumanConversations(!firstPoll)
+        firstPoll = false
         if (!active) return
-        setConversations(result)
+        setConversations((current) =>
+          areConversationsEqual(current, result) ? current : result,
+        )
         setError(null)
         const selectedId =
           selectedIdRef.current &&
@@ -65,12 +109,12 @@ export function HumanSupportQueue() {
           if (conversation.conversation_id === selectedId) continue
           void getHumanConversation(conversation.conversation_id)
             .then((detail) => {
-              if (active) {
+              if (isMounted.current) {
                 handleMessagesLoaded(conversation.conversation_id, detail.messages)
               }
             })
             .catch((previewError: unknown) => {
-              if (!active) return
+              if (!isMounted.current) return
               setLastMessagePreview((current) => ({
                 ...current,
                 [conversation.conversation_id]: 'Preview unavailable',
@@ -98,7 +142,9 @@ export function HumanSupportQueue() {
       } catch (pollError: unknown) {
         if (active) setError(getHandoffErrorMessage(pollError))
       } finally {
-        if (active) timeoutId = window.setTimeout(() => void poll(), 2000)
+        if (active && isActive) {
+          timeoutId = window.setTimeout(() => void poll(), 2000)
+        }
       }
     }
     void poll()
@@ -106,7 +152,7 @@ export function HumanSupportQueue() {
       active = false
       if (timeoutId !== undefined) window.clearTimeout(timeoutId)
     }
-  }, [handleMessagesLoaded])
+  }, [handleMessagesLoaded, isActive])
 
   function handleSelect(conversationId: string) {
     selectedIdRef.current = conversationId
@@ -125,12 +171,16 @@ export function HumanSupportQueue() {
   }
 
   function handleUpdated() {
-    void getHumanConversations()
-      .then(setConversations)
+    void getHumanConversations(true)
+      .then((result) =>
+        setConversations((current) =>
+          areConversationsEqual(current, result) ? current : result,
+        ),
+      )
       .catch((updateError: unknown) => setError(getHandoffErrorMessage(updateError)))
   }
 
-  const counts = {
+  const counts = useMemo(() => ({
     pending: conversations.filter(
       (conversation) =>
         conversation.status === 'Pending' || conversation.status === 'Waiting',
@@ -139,27 +189,39 @@ export function HumanSupportQueue() {
     active: conversations.filter((conversation) => conversation.status === 'In Progress').length,
     resolved: conversations.filter((conversation) => conversation.status === 'Resolved').length,
     closed: conversations.filter((conversation) => conversation.status === 'Closed').length,
-  }
-  const displayIdByConversationId = new Map(
-    conversations.map((conversation) => [
-      conversation.conversation_id,
-      formatServiceRequestId(conversation.id),
-    ]),
+  }), [conversations])
+  const displayIdByConversationId = useMemo(
+    () =>
+      new Map(
+        conversations.map((conversation) => [
+          conversation.conversation_id,
+          formatServiceRequestId(conversation.id),
+        ]),
+      ),
+    [conversations],
   )
-  const unreadIds = new Set(
-    conversations
-      .filter((conversation) => {
-        const viewedAt = lastViewedAt[conversation.conversation_id]
-        return (
-          !viewedAt ||
-          Date.parse(conversation.updated_at) > Date.parse(viewedAt)
-        )
-      })
-      .map((conversation) => conversation.conversation_id),
+  const unreadIds = useMemo(
+    () =>
+      new Set(
+        conversations
+          .filter((conversation) => {
+            const viewedAt = lastViewedAt[conversation.conversation_id]
+            return (
+              !viewedAt ||
+              Date.parse(conversation.updated_at) > Date.parse(viewedAt)
+            )
+          })
+          .map((conversation) => conversation.conversation_id),
+      ),
+    [conversations, lastViewedAt],
   )
 
   return (
-    <section className="human-support-queue" aria-labelledby="human-support-title">
+    <section
+      className="human-support-queue"
+      aria-labelledby="human-support-title"
+      hidden={!isActive}
+    >
       <header className="human-support-queue__header">
         <div>
           <p className="ticket-eyebrow">SERVICE OPERATIONS</p>
@@ -192,10 +254,11 @@ export function HumanSupportQueue() {
           displayId={selectedId ? displayIdByConversationId.get(selectedId) ?? '' : ''}
           onMessagesLoaded={handleMessagesLoaded}
           onUpdated={handleUpdated}
+          isActive={isActive}
           mobileChatOpen={mobileChatOpen}
           onMobileBack={() => setMobileChatOpen(false)}
         />
       </div>
     </section>
   )
-}
+})

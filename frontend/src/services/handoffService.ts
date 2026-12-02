@@ -1,5 +1,10 @@
 import axios from 'axios'
 import { api } from './api'
+import {
+  fetchCachedData,
+  getCachedData,
+  invalidateCachedData,
+} from './dataCache'
 import type {
   CreateHandoffRequest,
   HumanChatMessage,
@@ -8,16 +13,39 @@ import type {
   HumanConversationSummary,
 } from '../types/handoff'
 
+const conversationsCacheKey = 'admin:human-conversations'
+
+export function getCachedHumanConversations(): HumanConversationSummary[] | undefined {
+  return getCachedData<HumanConversationSummary[]>(conversationsCacheKey)
+}
+
+export function getCachedHumanConversation(
+  conversationId: string,
+): HumanConversationDetail | undefined {
+  return getCachedData<HumanConversationDetail>(
+    `admin:human-conversation:${conversationId}`,
+  )
+}
+
 export async function createHandoff(
   request: CreateHandoffRequest,
 ): Promise<HumanConversation> {
   const { data } = await api.post<HumanConversation>('/api/handoff/request', request)
+  invalidateCachedData(conversationsCacheKey)
   return data
 }
 
-export async function getHumanConversations(): Promise<HumanConversationSummary[]> {
-  const { data } = await api.get<HumanConversationSummary[]>('/api/handoff/requests')
-  return data
+export function getHumanConversations(
+  forceRefresh = false,
+): Promise<HumanConversationSummary[]> {
+  return fetchCachedData(
+    conversationsCacheKey,
+    async () => {
+      const { data } = await api.get<HumanConversationSummary[]>('/api/handoff/requests')
+      return data
+    },
+    forceRefresh,
+  )
 }
 
 export async function acceptHumanConversation(
@@ -28,16 +56,25 @@ export async function acceptHumanConversation(
     `/api/handoff/${encodeURIComponent(conversationId)}/accept`,
     { agent_name: agentName },
   )
+  invalidateCachedData(conversationsCacheKey)
+  invalidateCachedData(`admin:human-conversation:${conversationId}`)
   return data
 }
 
-export async function getHumanConversation(
+export function getHumanConversation(
   conversationId: string,
+  forceRefresh = false,
 ): Promise<HumanConversationDetail> {
-  const { data } = await api.get<HumanConversationDetail>(
-    `/api/handoff/${encodeURIComponent(conversationId)}/messages`,
+  return fetchCachedData(
+    `admin:human-conversation:${conversationId}`,
+    async () => {
+      const { data } = await api.get<HumanConversationDetail>(
+        `/api/handoff/${encodeURIComponent(conversationId)}/messages`,
+      )
+      return data
+    },
+    forceRefresh,
   )
-  return data
 }
 
 export async function sendHumanMessage(
@@ -49,6 +86,8 @@ export async function sendHumanMessage(
     `/api/handoff/${encodeURIComponent(conversationId)}/messages`,
     { sender_type: senderType, message },
   )
+  invalidateCachedData(conversationsCacheKey)
+  invalidateCachedData(`admin:human-conversation:${conversationId}`)
   return data
 }
 
@@ -58,6 +97,8 @@ export async function resolveHumanConversation(
   const { data } = await api.post<HumanConversation>(
     `/api/handoff/${encodeURIComponent(conversationId)}/resolve`,
   )
+  invalidateCachedData(conversationsCacheKey)
+  invalidateCachedData(`admin:human-conversation:${conversationId}`)
   return data
 }
 

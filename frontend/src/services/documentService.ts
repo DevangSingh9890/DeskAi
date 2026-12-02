@@ -1,5 +1,11 @@
 import axios from 'axios'
 import { api } from './api'
+import {
+  fetchCachedData,
+  getCachedData,
+  invalidateCachedData,
+  setCachedData,
+} from './dataCache'
 
 export interface DocumentRecord {
   id: string
@@ -51,9 +57,25 @@ export interface WarmingResponse {
 
 export type UploadResponse = DocumentJobResponse | WarmingResponse
 
-export async function getDocuments(): Promise<DocumentSummary[]> {
-  const { data } = await api.get<DocumentSummary[]>('/api/documents')
-  return data
+const documentsCacheKey = 'admin:documents'
+
+export function getCachedDocuments(): DocumentSummary[] | undefined {
+  return getCachedData<DocumentSummary[]>(documentsCacheKey)
+}
+
+export function setCachedDocuments(documents: DocumentSummary[]): void {
+  setCachedData(documentsCacheKey, documents)
+}
+
+export function getDocuments(forceRefresh = false): Promise<DocumentSummary[]> {
+  return fetchCachedData(
+    documentsCacheKey,
+    async () => {
+      const { data } = await api.get<DocumentSummary[]>('/api/documents')
+      return data
+    },
+    forceRefresh,
+  )
 }
 
 export async function uploadDocument(
@@ -75,6 +97,7 @@ export async function uploadDocument(
       },
     },
   )
+  invalidateCachedData(documentsCacheKey)
   return data
 }
 
@@ -87,17 +110,25 @@ export async function ingestDocument(
   return data
 }
 
-export async function getDocumentStatus(
+export function getDocumentStatus(
   documentId: string,
+  forceRefresh = false,
 ): Promise<DocumentJobResponse> {
-  const { data } = await api.get<DocumentJobResponse>(
-    `/api/documents/${encodeURIComponent(documentId)}/status`,
+  return fetchCachedData(
+    `admin:document-status:${documentId}`,
+    async () => {
+      const { data } = await api.get<DocumentJobResponse>(
+        `/api/documents/${encodeURIComponent(documentId)}/status`,
+      )
+      return data
+    },
+    forceRefresh,
   )
-  return data
 }
 
 export async function deleteDocument(documentId: string): Promise<void> {
   await api.delete(`/api/documents/${encodeURIComponent(documentId)}`)
+  invalidateCachedData(documentsCacheKey)
 }
 
 export function getDocumentErrorMessage(error: unknown): string {

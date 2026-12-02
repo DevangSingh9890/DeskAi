@@ -1,4 +1,10 @@
 import { api } from './api'
+import {
+  fetchCachedData,
+  getCachedData,
+  invalidateCachedData,
+  invalidateCachedDataByPrefix,
+} from './dataCache'
 import type {
   AdminDashboardSummary,
   AdminTicketDetail,
@@ -21,43 +27,105 @@ export interface AdminTicketFilters {
   pageSize: number
 }
 
-export async function getAdminDashboard(): Promise<AdminDashboardSummary> {
-  const { data } = await api.get<AdminDashboardSummary>('/api/admin/dashboard')
-  return data
+const dashboardCacheKey = 'admin:dashboard'
+const analyticsCacheKey = 'admin:analytics'
+
+function ticketListCacheKey(filters: AdminTicketFilters): string {
+  return `admin:tickets:${JSON.stringify(filters)}`
 }
 
-export async function getAdminTickets(
+export function getCachedAdminDashboard(): AdminDashboardSummary | undefined {
+  return getCachedData<AdminDashboardSummary>(dashboardCacheKey)
+}
+
+export function getCachedAdminAnalytics(): TicketAnalytics | undefined {
+  return getCachedData<TicketAnalytics>(analyticsCacheKey)
+}
+
+export function getCachedAdminTickets(
   filters: AdminTicketFilters,
-): Promise<AdminTicketPage> {
-  const { data } = await api.get<AdminTicketPage>('/api/admin/tickets', {
-    params: {
-      search: filters.search || undefined,
-      status: filters.status === 'All' ? undefined : filters.status,
-      priority: filters.priority === 'All' ? undefined : filters.priority,
-      assignment_group: filters.assignmentGroup || undefined,
-      sort_by: filters.sortBy,
-      sort_order: filters.sortOrder,
-      page: filters.page,
-      page_size: filters.pageSize,
+): AdminTicketPage | undefined {
+  return getCachedData<AdminTicketPage>(ticketListCacheKey(filters))
+}
+
+export function getAdminDashboard(forceRefresh = false): Promise<AdminDashboardSummary> {
+  return fetchCachedData(
+    dashboardCacheKey,
+    async () => {
+      const { data } = await api.get<AdminDashboardSummary>('/api/admin/dashboard')
+      return data
     },
-  })
-  return data
-}
-
-export async function getAdminTicket(ticketId: string): Promise<AdminTicketDetail> {
-  const { data } = await api.get<AdminTicketDetail>(
-    `/api/admin/tickets/${encodeURIComponent(ticketId)}`,
+    forceRefresh,
   )
-  return data
 }
 
-export async function getAdminTicketComments(
+export function getAdminTickets(
+  filters: AdminTicketFilters,
+  forceRefresh = false,
+): Promise<AdminTicketPage> {
+  return fetchCachedData(
+    ticketListCacheKey(filters),
+    async () => {
+      const { data } = await api.get<AdminTicketPage>('/api/admin/tickets', {
+        params: {
+          search: filters.search || undefined,
+          status: filters.status === 'All' ? undefined : filters.status,
+          priority: filters.priority === 'All' ? undefined : filters.priority,
+          assignment_group: filters.assignmentGroup || undefined,
+          sort_by: filters.sortBy,
+          sort_order: filters.sortOrder,
+          page: filters.page,
+          page_size: filters.pageSize,
+        },
+      })
+      return data
+    },
+    forceRefresh,
+  )
+}
+
+export function getCachedAdminTicket(
   ticketId: string,
-): Promise<TicketComment[]> {
-  const { data } = await api.get<TicketComment[]>(
-    `/api/admin/tickets/${encodeURIComponent(ticketId)}/comments`,
+): AdminTicketDetail | undefined {
+  return getCachedData<AdminTicketDetail>(`admin:ticket:${ticketId}`)
+}
+
+export function getCachedAdminTicketComments(
+  ticketId: string,
+): TicketComment[] | undefined {
+  return getCachedData<TicketComment[]>(`admin:ticket-comments:${ticketId}`)
+}
+
+export function getAdminTicket(
+  ticketId: string,
+  forceRefresh = false,
+): Promise<AdminTicketDetail> {
+  return fetchCachedData(
+    `admin:ticket:${ticketId}`,
+    async () => {
+      const { data } = await api.get<AdminTicketDetail>(
+        `/api/admin/tickets/${encodeURIComponent(ticketId)}`,
+      )
+      return data
+    },
+    forceRefresh,
   )
-  return data
+}
+
+export function getAdminTicketComments(
+  ticketId: string,
+  forceRefresh = false,
+): Promise<TicketComment[]> {
+  return fetchCachedData(
+    `admin:ticket-comments:${ticketId}`,
+    async () => {
+      const { data } = await api.get<TicketComment[]>(
+        `/api/admin/tickets/${encodeURIComponent(ticketId)}/comments`,
+      )
+      return data
+    },
+    forceRefresh,
+  )
 }
 
 export async function updateAdminTicketStatus(
@@ -68,6 +136,7 @@ export async function updateAdminTicketStatus(
     `/api/admin/tickets/${encodeURIComponent(ticketId)}/status`,
     { status: ticketStatus },
   )
+  invalidateTicketData(ticketId)
   return data
 }
 
@@ -79,6 +148,7 @@ export async function assignAdminTicket(
     `/api/admin/tickets/${encodeURIComponent(ticketId)}/assign`,
     { assigned_group: assignedGroup },
   )
+  invalidateTicketData(ticketId)
   return data
 }
 
@@ -90,10 +160,25 @@ export async function addAdminTicketComment(
     `/api/admin/tickets/${encodeURIComponent(ticketId)}/comments`,
     { body },
   )
+  invalidateTicketData(ticketId)
   return data
 }
 
-export async function getAdminAnalytics(): Promise<TicketAnalytics> {
-  const { data } = await api.get<TicketAnalytics>('/api/admin/analytics')
-  return data
+export function getAdminAnalytics(forceRefresh = false): Promise<TicketAnalytics> {
+  return fetchCachedData(
+    analyticsCacheKey,
+    async () => {
+      const { data } = await api.get<TicketAnalytics>('/api/admin/analytics')
+      return data
+    },
+    forceRefresh,
+  )
+}
+
+function invalidateTicketData(ticketId: string): void {
+  invalidateCachedData(dashboardCacheKey)
+  invalidateCachedData(analyticsCacheKey)
+  invalidateCachedDataByPrefix('admin:tickets:')
+  invalidateCachedData(`admin:ticket:${ticketId}`)
+  invalidateCachedData(`admin:ticket-comments:${ticketId}`)
 }

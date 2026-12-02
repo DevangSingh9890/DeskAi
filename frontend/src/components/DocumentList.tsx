@@ -91,9 +91,7 @@ export function DocumentList({
                   >
                     {document.ingestion_status}
                   </span>
-                  {document.ingestion_status === 'Indexed' && (
-                    <span>{document.indexed_chunks} chunks</span>
-                  )}
+                  <span>{document.indexed_chunks} chunks</span>
                   {document.ingestion_status === 'Processing' && (
                     <>
                       {document.processing_stage && (
@@ -128,16 +126,17 @@ export function DocumentList({
                 title="Delete document"
               >
                 {deletingId === document.id ? (
-                  <span className="delete-spinner" aria-hidden="true" />
-                ) : documents.length ? (
-                  <div className="document-empty document-empty--filtered">
-                    <p>No matching documents</p>
-                    <span>Try a different search term.</span>
-                  </div>
+                  <>
+                    <span className="delete-spinner" aria-hidden="true" />
+                    <span>Deleting</span>
+                  </>
                 ) : (
-                  <svg viewBox="0 0 20 20" aria-hidden="true">
-                    <path d="M4.5 6h11M8 6V4.5h4V6m2.5 0-.6 9.5H6.1L5.5 6m2.8 2.5v4.5m3.4-4.5v4.5" />
-                  </svg>
+                  <>
+                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                      <path d="M4.5 6h11M8 6V4.5h4V6m2.5 0-.6 9.5H6.1L5.5 6m2.8 2.5v4.5m3.4-4.5v4.5" />
+                    </svg>
+                    <span>Delete</span>
+                  </>
                 )}
               </button>
             </li>

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 interface UploadPanelProps {
   isUploading: boolean
@@ -23,15 +23,28 @@ export function UploadPanel({
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  useEffect(() => {
+    if (!error) return
+
+    const timeoutId = window.setTimeout(() => setError(null), 8000)
+    return () => window.clearTimeout(timeoutId)
+  }, [error])
+
+  function clearSelection() {
+    setSelectedFile(null)
+    setIsDragging(false)
+    setError(null)
+    if (inputRef.current) inputRef.current.value = ''
+  }
+
   function chooseFile(file: File | undefined) {
     setError(null)
     if (!file) return
 
     const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
     if (!ALLOWED_EXTENSIONS.has(extension)) {
-      setSelectedFile(null)
+      clearSelection()
       setError('Choose a PDF, DOCX, or TXT file.')
-      if (inputRef.current) inputRef.current.value = ''
       return
     }
 
@@ -40,10 +53,10 @@ export function UploadPanel({
 
   async function submitUpload() {
     if (!selectedFile || isUploading) return
-    const didUpload = await onUpload(selectedFile)
-    if (didUpload) {
-      setSelectedFile(null)
-      if (inputRef.current) inputRef.current.value = ''
+    try {
+      await onUpload(selectedFile)
+    } finally {
+      clearSelection()
     }
   }
 
@@ -97,7 +110,7 @@ export function UploadPanel({
         </span>
         <p>
           {selectedFile ? (
-            <strong title={selectedFile.name}>{selectedFile.name}</strong>
+            <strong title={selectedFile.name}>Selected: {selectedFile.name}</strong>
           ) : (
             <>
               <label htmlFor="knowledge-file-input">Choose file</label>
@@ -106,9 +119,19 @@ export function UploadPanel({
           )}
         </p>
         {selectedFile && (
-          <span className="selected-file-size">
-            {(selectedFile.size / 1024).toFixed(1)} KB
-          </span>
+          <>
+            <span className="selected-file-size">
+              {(selectedFile.size / 1024).toFixed(1)} KB
+            </span>
+            <button
+              className="remove-selected-file"
+              type="button"
+              onClick={clearSelection}
+              disabled={isUploading}
+            >
+              × Remove
+            </button>
+          </>
         )}
       </div>
 
@@ -143,9 +166,16 @@ export function UploadPanel({
       )}
 
       {error && (
-        <p className="upload-inline-error" role="alert">
-          {error}
-        </p>
+        <div className="upload-inline-error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss upload error"
+            onClick={() => setError(null)}
+          >
+            ×
+          </button>
+        </div>
       )}
     </section>
   )

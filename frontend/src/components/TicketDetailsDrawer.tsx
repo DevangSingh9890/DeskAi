@@ -5,6 +5,8 @@ import {
   assignAdminTicket,
   getAdminTicket,
   getAdminTicketComments,
+  getCachedAdminTicket,
+  getCachedAdminTicketComments,
   updateAdminTicketStatus,
 } from '../services/adminTicketService'
 import { getTicketErrorMessage } from '../services/ticketService'
@@ -38,15 +40,23 @@ export function TicketDetailsDrawer({
   onClose,
   onUpdated,
 }: TicketDetailsDrawerProps) {
-  const [details, setDetails] = useState<AdminTicketDetail | null>(null)
-  const [comments, setComments] = useState<TicketCommentType[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [details, setDetails] = useState<AdminTicketDetail | null>(
+    () => getCachedAdminTicket(ticket.ticket_id) ?? null,
+  )
+  const [comments, setComments] = useState<TicketCommentType[]>(
+    () => getCachedAdminTicketComments(ticket.ticket_id) ?? [],
+  )
+  const [isLoading, setIsLoading] = useState(
+    () =>
+      getCachedAdminTicket(ticket.ticket_id) === undefined ||
+      getCachedAdminTicketComments(ticket.ticket_id) === undefined,
+  )
   const [error, setError] = useState<string | null>(null)
 
   const refreshDetails = useCallback(async () => {
     const [ticketDetails, ticketComments] = await Promise.all([
-      getAdminTicket(ticket.ticket_id),
-      getAdminTicketComments(ticket.ticket_id),
+      getAdminTicket(ticket.ticket_id, true),
+      getAdminTicketComments(ticket.ticket_id, true),
     ])
     setDetails(ticketDetails)
     setComments(ticketComments)

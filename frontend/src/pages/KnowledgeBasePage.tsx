@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
 
 import { SidebarKnowledgeBase } from '../components/SidebarKnowledgeBase'
 import {
@@ -6,9 +6,12 @@ import {
   getDocumentErrorMessage,
   getDocuments,
   getDocumentStatus,
+  getCachedDocuments,
+  setCachedDocuments,
   uploadDocument,
 } from '../services/documentService'
 import type {
+  DocumentJobResponse,
   DocumentJobStatus,
   DocumentSummary,
   IngestionStatus,
@@ -17,6 +20,7 @@ import type { PerformanceStatus } from '../services/api'
 
 interface KnowledgeBasePageProps {
   performanceStatus: PerformanceStatus | null
+  isActive: boolean
 }
 
 const ingestionStatusByJobStatus: Record<DocumentJobStatus, IngestionStatus> = {
@@ -26,15 +30,58 @@ const ingestionStatusByJobStatus: Record<DocumentJobStatus, IngestionStatus> = {
   failed: 'Failed',
 }
 
-export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps) {
-  const [documents, setDocuments] = useState<DocumentSummary[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+function updateDocumentStatuses(
+  documents: DocumentSummary[],
+  statuses: Map<string, DocumentJobResponse>,
+): DocumentSummary[] {
+  let changed = false
+  const updated = documents.map((document) => {
+    const job = statuses.get(document.id)
+    if (
+      !job ||
+      (document.ingestion_status === ingestionStatusByJobStatus[job.status] &&
+        document.processing_stage === job.stage &&
+        document.processing_error === job.error)
+    ) {
+      return document
+    }
+
+    changed = true
+    return {
+      ...document,
+      ingestion_status: ingestionStatusByJobStatus[job.status],
+      processing_stage: job.stage,
+      processing_error: job.error,
+    }
+  })
+  return changed ? updated : documents
+}
+
+export const KnowledgeBasePage = memo(function KnowledgeBasePage({
+  performanceStatus,
+  isActive,
+}: KnowledgeBasePageProps) {
+  const [documents, setDocuments] = useState<DocumentSummary[]>(
+    () => getCachedDocuments() ?? [],
+  )
+  const [isLoading, setIsLoading] = useState(
+    () => getCachedDocuments() === undefined,
+  )
   const [isUploading, setIsUploading] = useState(false)
   const [uploadingFilename, setUploadingFilename] = useState<string | null>(null)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [documentToDelete, setDocumentToDelete] =
+    useState<DocumentSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!error) return
+
+    const timeoutId = window.setTimeout(() => setError(null), 8000)
+    return () => window.clearTimeout(timeoutId)
+  }, [error])
 
   const isIndexing = documents.some(
     (document) =>
@@ -75,7 +122,7 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
     : indexingDocument?.filename ?? null
 
   const refreshDocuments = useCallback(async () => {
-    const result = await getDocuments()
+    const result = await getDocuments(true)
     setDocuments(result)
     setError(null)
   }, [])
@@ -84,7 +131,7 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
     let active = true
 
     void Promise.resolve()
-      .then(getDocuments)
+      .then(() => getDocuments())
       .then((result) => {
         if (active) {
           setDocuments(result)
@@ -101,10 +148,10 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
     return () => {
       active = false
     }
-  }, [])
+  }, [isActive])
 
   useEffect(() => {
-    if (!processingDocumentIds) return
+    if (!isActive || !processingDocumentIds) return
 
     const documentIds = processingDocumentIds.split(',')
     let active = true
@@ -115,24 +162,19 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
         const statuses = await Promise.all(
           documentIds.map(async (documentId) => [
             documentId,
-            await getDocumentStatus(documentId),
+            await getDocumentStatus(documentId, true),
           ] as const),
         )
         if (!active) return
 
         const statusesById = new Map(statuses)
         setDocuments((currentDocuments) =>
-          currentDocuments.map((document) => {
-            const job = statusesById.get(document.id)
-            if (!job) return document
-            return {
-              ...document,
-              ingestion_status: ingestionStatusByJobStatus[job.status],
-              processing_stage: job.stage,
-              processing_error: job.error,
-            }
-          }),
+          updateDocumentStatuses(currentDocuments, statusesById),
         )
+        const cachedDocuments = getCachedDocuments()
+        if (cachedDocuments) {
+          setCachedDocuments(updateDocumentStatuses(cachedDocuments, statusesById))
+        }
       } catch (pollError: unknown) {
         if (active) setError(getDocumentErrorMessage(pollError))
       } finally {
@@ -152,7 +194,7 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
       active = false
       if (timeoutId !== undefined) window.clearTimeout(timeoutId)
     }
-  }, [processingDocumentIds])
+  }, [isActive, processingDocumentIds])
 
   async function handleUpload(file: File): Promise<boolean> {
     if (isUploading || isIndexing) return false
@@ -233,6 +275,19 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
       setDocuments((currentDocuments) =>
         currentDocuments.filter((document) => document.id !== documentId),
       )
+      setCachedDocuments(
+        (getCachedDocuments() ?? documents).filter(
+          (document) => document.id !== documentId,
+        ),
+      )
+      setDocumentToDelete(null)
+      try {
+        await refreshDocuments()
+      } catch (refreshError: unknown) {
+        setError(
+          `Document deleted, but the list could not be refreshed: ${getDocumentErrorMessage(refreshError)}`,
+        )
+      }
     } catch (deleteError: unknown) {
       setError(getDocumentErrorMessage(deleteError))
     } finally {
@@ -241,7 +296,10 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
   }
 
   return (
-    <section className="ticket-page-shell knowledge-base-shell">
+    <section
+      className="ticket-page-shell knowledge-base-shell"
+      hidden={!isActive}
+    >
       <div className="knowledge-base-page">
         <header className="knowledge-base-page-header">
           <div>
@@ -306,9 +364,51 @@ export function KnowledgeBasePage({ performanceStatus }: KnowledgeBasePageProps)
           uploadingFilename={activeDocumentFilename}
           deletingId={deletingId}
           onUpload={handleUpload}
-          onDelete={(documentId) => void handleDelete(documentId)}
+          onDelete={(documentId) => {
+            const selectedDocument = documents.find(
+              (document) => document.id === documentId,
+            )
+            if (selectedDocument) setDocumentToDelete(selectedDocument)
+          }}
         />
       </div>
+      {documentToDelete && (
+        <div className="knowledge-delete-backdrop" role="presentation">
+          <section
+            className="knowledge-delete-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="knowledge-delete-title"
+            aria-describedby="knowledge-delete-description"
+          >
+            <h2 id="knowledge-delete-title">Delete document?</h2>
+            <p className="knowledge-delete-filename">
+              {documentToDelete.filename}
+            </p>
+            <p id="knowledge-delete-description">
+              This action will remove the stored file, metadata, chunks, and
+              vector entries. This cannot be undone.
+            </p>
+            <div className="knowledge-delete-actions">
+              <button
+                type="button"
+                onClick={() => setDocumentToDelete(null)}
+                disabled={deletingId !== null}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="knowledge-delete-confirm"
+                onClick={() => void handleDelete(documentToDelete.id)}
+                disabled={deletingId !== null}
+              >
+                {deletingId === documentToDelete.id ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </section>
   )
-}
+})

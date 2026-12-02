@@ -1,34 +1,48 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useState } from 'react'
 
 import {
   getAdminAnalytics,
   getAdminDashboard,
+  getCachedAdminAnalytics,
+  getCachedAdminDashboard,
 } from '../services/adminTicketService'
 import { getTicketErrorMessage } from '../services/ticketService'
 import {
   getHandoffErrorMessage,
+  getCachedHumanConversations,
   getHumanConversations,
 } from '../services/handoffService'
 import type {
   AdminDashboardSummary,
   TicketAnalytics,
 } from '../types/ticket'
+import { loadAnalyticsCharts } from './analyticsChartsLoader'
 
-const AnalyticsCharts = lazy(() =>
-  import('./AnalyticsCharts').then((module) => ({
-    default: module.AnalyticsCharts,
-  })),
-)
+const AnalyticsCharts = memo(lazy(loadAnalyticsCharts))
 
 interface AnalyticsDashboardProps {
   refreshKey: number
+  isActive: boolean
+  hasVisited: boolean
 }
 
-export function AnalyticsDashboard({ refreshKey }: AnalyticsDashboardProps) {
-  const [analytics, setAnalytics] = useState<TicketAnalytics | null>(null)
-  const [summary, setSummary] = useState<AdminDashboardSummary | null>(null)
-  const [humanEscalationCount, setHumanEscalationCount] = useState<number | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+export const AnalyticsDashboard = memo(function AnalyticsDashboard({
+  refreshKey,
+  isActive,
+  hasVisited,
+}: AnalyticsDashboardProps) {
+  const [analytics, setAnalytics] = useState<TicketAnalytics | null>(
+    () => getCachedAdminAnalytics() ?? null,
+  )
+  const [summary, setSummary] = useState<AdminDashboardSummary | null>(
+    () => getCachedAdminDashboard() ?? null,
+  )
+  const [humanEscalationCount, setHumanEscalationCount] = useState<number | null>(
+    () => getCachedHumanConversations()?.length ?? null,
+  )
+  const [isLoading, setIsLoading] = useState(
+    () => getCachedAdminAnalytics() === undefined,
+  )
   const [error, setError] = useState<string | null>(null)
   const [metricsError, setMetricsError] = useState<string | null>(null)
 
@@ -85,7 +99,13 @@ export function AnalyticsDashboard({ refreshKey }: AnalyticsDashboardProps) {
   }, [refreshKey])
 
   return (
-    <section className="analytics-dashboard" aria-labelledby="analytics-dashboard-title">
+    <section
+      className="analytics-dashboard"
+      aria-labelledby="analytics-dashboard-title"
+      aria-hidden={!isActive}
+      data-active={isActive}
+      hidden={!isActive && !hasVisited}
+    >
       <header className="analytics-dashboard-header">
         <div>
           <p className="ticket-eyebrow">SERVICE DESK INSIGHTS</p>
@@ -110,11 +130,13 @@ export function AnalyticsDashboard({ refreshKey }: AnalyticsDashboardProps) {
             <article><span>Human escalations</span><strong>{humanEscalationCount ?? '—'}</strong><small>Support conversations</small></article>
             <article><span>Knowledge documents</span><strong>{summary?.knowledge_documents ?? '—'}</strong><small>Available to DeskAI</small></article>
           </div>
-          <Suspense fallback={<div className="tickets-loading" role="status">Loading charts…</div>}>
-            <AnalyticsCharts analytics={analytics} />
-          </Suspense>
+          {hasVisited && (
+            <Suspense fallback={<div className="tickets-loading" role="status">Loading charts…</div>}>
+              <AnalyticsCharts analytics={analytics} />
+            </Suspense>
+          )}
         </>
       ) : null}
     </section>
   )
-}
+})

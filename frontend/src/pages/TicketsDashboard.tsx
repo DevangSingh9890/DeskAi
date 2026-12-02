@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 
 import { TicketDetailsDrawer } from '../components/TicketDetailsDrawer'
 import { TicketsTable } from '../components/TicketsTable'
 import {
   getAdminDashboard,
   getAdminTickets,
+  getCachedAdminDashboard,
+  getCachedAdminTickets,
   type AdminTicketFilters,
 } from '../services/adminTicketService'
 import { getTicketErrorMessage } from '../services/ticketService'
@@ -17,6 +19,7 @@ import type {
 
 interface TicketsDashboardProps {
   refreshKey: number
+  isActive: boolean
 }
 
 const ticketStatuses: Array<'All' | TicketStatus> = [
@@ -44,17 +47,39 @@ const assignmentGroups = [
   'Messaging Team',
 ]
 const pageSize = 10
+const initialFilters: AdminTicketFilters = {
+  search: '',
+  status: 'All',
+  priority: 'All',
+  assignmentGroup: '',
+  sortBy: 'created_at',
+  sortOrder: 'desc',
+  page: 1,
+  pageSize,
+}
 
-export function TicketsDashboard({
+export const TicketsDashboard = memo(function TicketsDashboard({
   refreshKey,
+  isActive,
 }: TicketsDashboardProps) {
-  const [tickets, setTickets] = useState<Ticket[]>([])
-  const [summary, setSummary] = useState<AdminDashboardSummary | null>(null)
-  const [total, setTotal] = useState(0)
-  const [totalPages, setTotalPages] = useState(0)
-  const [isLoading, setIsLoading] = useState(true)
+  const [tickets, setTickets] = useState<Ticket[]>(
+    () => getCachedAdminTickets(initialFilters)?.items ?? [],
+  )
+  const [summary, setSummary] = useState<AdminDashboardSummary | null>(
+    () => getCachedAdminDashboard() ?? null,
+  )
+  const [total, setTotal] = useState(
+    () => getCachedAdminTickets(initialFilters)?.total ?? 0,
+  )
+  const [totalPages, setTotalPages] = useState(
+    () => getCachedAdminTickets(initialFilters)?.total_pages ?? 0,
+  )
+  const [isLoading, setIsLoading] = useState(
+    () => getCachedAdminTickets(initialFilters) === undefined,
+  )
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'All' | TicketStatus>('All')
   const [priorityFilter, setPriorityFilter] = useState<'All' | TicketPriority>('All')
   const [assignmentFilter, setAssignmentFilter] = useState('')
@@ -65,9 +90,14 @@ export function TicketsDashboard({
   const [localRefreshKey, setLocalRefreshKey] = useState(0)
 
   useEffect(() => {
+    const timeoutId = window.setTimeout(() => setDebouncedQuery(query), 250)
+    return () => window.clearTimeout(timeoutId)
+  }, [query])
+
+  useEffect(() => {
     let active = true
     const filters: AdminTicketFilters = {
-      search: query.trim(),
+      search: debouncedQuery.trim(),
       status: statusFilter,
       priority: priorityFilter,
       assignmentGroup: assignmentFilter,
@@ -76,9 +106,17 @@ export function TicketsDashboard({
       page,
       pageSize,
     }
+    const cachedTickets = getCachedAdminTickets(filters)
+    const cachedSummary = getCachedAdminDashboard()
+    if (cachedTickets) {
+      setTickets(cachedTickets.items)
+      setTotal(cachedTickets.total)
+      setTotalPages(cachedTickets.total_pages)
+    }
+    if (cachedSummary) setSummary(cachedSummary)
+    setIsLoading(cachedTickets === undefined)
 
     async function loadDashboard() {
-      setIsLoading(true)
       const [ticketResult, dashboardResult] = await Promise.allSettled([
         getAdminTickets(filters),
         getAdminDashboard(),
@@ -115,13 +153,14 @@ export function TicketsDashboard({
   }, [
     refreshKey,
     localRefreshKey,
-    query,
+    debouncedQuery,
     statusFilter,
     priorityFilter,
     assignmentFilter,
     sortBy,
     sortOrder,
     page,
+    isActive,
   ])
 
   const selectedTicket =
@@ -144,7 +183,11 @@ export function TicketsDashboard({
   }
 
   return (
-    <section className="tickets-dashboard" aria-labelledby="tickets-dashboard-title">
+    <section
+      className="tickets-dashboard"
+      aria-labelledby="tickets-dashboard-title"
+      hidden={!isActive}
+    >
       <header className="tickets-dashboard-header">
         <div>
           <p className="ticket-eyebrow">SERVICE OPERATIONS</p>
@@ -292,4 +335,4 @@ export function TicketsDashboard({
       )}
     </section>
   )
-}
+})
