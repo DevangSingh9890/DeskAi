@@ -5,12 +5,17 @@ interface TicketCreatedCardProps {
 }
 
 export function TicketCreatedCard({ ticket }: TicketCreatedCardProps) {
+  const serviceNowFailed = ticket.servicenow_integration_status === 'failed'
+
   return (
-    <section className="ticket-created-card" aria-label="Ticket created">
+    <section
+      className={`ticket-created-card${serviceNowFailed ? ' ticket-created-card--sync-failed' : ''}`}
+      aria-label="Ticket created"
+    >
       <div className="ticket-created-heading">
         <span className="ticket-created-check" aria-hidden="true">✓</span>
         <div>
-          <p>Ticket created successfully</p>
+          <p>DeskAI Ticket Created</p>
           <h4>{displayTicketNumber(ticket)}</h4>
         </div>
       </div>
@@ -19,7 +24,24 @@ export function TicketCreatedCard({ ticket }: TicketCreatedCardProps) {
           <dt>Status</dt>
           <dd><span className="ticket-status-pill ticket-status-pill--open">{ticket.status}</span></dd>
         </div>
+        {ticket.servicenow_incident_number && (
+          <div>
+            <dt>ServiceNow Incident</dt>
+            <dd>{ticket.servicenow_incident_number}</dd>
+          </div>
+        )}
       </dl>
+      {serviceNowFailed && (
+        <p className="ticket-created-sync-error" role="status">
+          ServiceNow Sync Failed
+          {ticket.servicenow_error && <>: {ticket.servicenow_error}</>}
+        </p>
+      )}
+      {!serviceNowFailed && ticket.servicenow_error && (
+        <p className="ticket-created-sync-error" role="status">
+          ServiceNow reference warning: {ticket.servicenow_error}
+        </p>
+      )}
     </section>
   )
 }

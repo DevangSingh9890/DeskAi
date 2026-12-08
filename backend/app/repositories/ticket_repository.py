@@ -76,6 +76,28 @@ class TicketRepository:
         with self._transaction() as session:
             return self._insert_ticket(session, request)
 
+    def set_servicenow_integration(
+        self,
+        ticket_id: str,
+        *,
+        incident_number: str | None = None,
+        sys_id: str | None = None,
+        status: str,
+        error: str | None = None,
+    ) -> Ticket | None:
+        with self._transaction() as session:
+            record = session.scalar(
+                select(TicketRecord).where(TicketRecord.ticket_id == ticket_id)
+            )
+            if record is None:
+                return None
+            record.servicenow_incident_number = incident_number
+            record.servicenow_sys_id = sys_id
+            record.servicenow_integration_status = status
+            record.servicenow_error = error
+            session.flush()
+            return self._to_ticket(record)
+
     def get(self, ticket_id: str) -> Ticket | None:
         with self._transaction() as session:
             record = session.scalar(
@@ -582,6 +604,10 @@ class TicketRepository:
     def _to_ticket(record: TicketRecord) -> Ticket:
         return Ticket(
             ticket_id=record.ticket_id,
+            servicenow_incident_number=record.servicenow_incident_number,
+            servicenow_sys_id=record.servicenow_sys_id,
+            servicenow_integration_status=record.servicenow_integration_status,
+            servicenow_error=record.servicenow_error,
             ticket_type=(
                 record.ticket_type
                 if record.ticket_type in ("incident", "service_request")

@@ -20,13 +20,18 @@ from app.services.ticket_service import (
     TicketService,
     TicketServiceError,
 )
+from app.services.servicenow_service import ServiceNowService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
 def get_ticket_service(database: Session = Depends(get_db)) -> TicketService:
-    return TicketService(TicketRepository(database))
+    return TicketService(
+        TicketRepository(database),
+        servicenow_service=ServiceNowService(),
+        servicenow_enabled=True,
+    )
 
 
 @router.post("/tickets", response_model=Ticket, status_code=status.HTTP_201_CREATED)
@@ -113,6 +118,19 @@ def approve_ticket(
         status=ticket.status,
         assigned_group=ticket.assigned_group,
         ticket=ticket,
+        servicenow_incident_number=ticket.servicenow_incident_number,
+        servicenow_sys_id=ticket.servicenow_sys_id,
+        servicenow_integration_status=ticket.servicenow_integration_status,
+        servicenow_error=ticket.servicenow_error,
+        message=(
+            "Ticket Created Successfully"
+            if ticket.servicenow_integration_status == "created"
+            else (
+                "DeskAI Ticket Created Successfully\n"
+                "ServiceNow Integration Failed\n"
+                f"Reason: {ticket.servicenow_error or 'Unknown ServiceNow error'}"
+            )
+        ),
     )
 
 

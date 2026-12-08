@@ -1,6 +1,7 @@
 import type { ChatMessage } from '../types/chat'
 import { SatisfactionWidget } from './SatisfactionWidget'
 import { TicketRecommendationCard } from './TicketRecommendationCard'
+import { TicketCreatedCard } from './TicketCreatedCard'
 import { TransferToHumanCard } from './TransferToHumanCard'
 
 interface MessageBubbleProps {
@@ -87,6 +88,9 @@ export function MessageBubble({
             onApprove={() => onTicketDecision(message.id, true)}
             onReject={() => onTicketDecision(message.id, false)}
           />
+        )}
+        {isAssistant && message.handoffRecommended && message.createdTicket && (
+          <TicketCreatedCard ticket={message.createdTicket} />
         )}
         {showTransferCard && (
           <TransferToHumanCard

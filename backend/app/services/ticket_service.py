@@ -20,6 +20,7 @@ from app.services.ticket_errors import (
     TicketNotFoundError,
     TicketServiceError,
 )
+from app.services.servicenow_service import ServiceNowService
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +30,147 @@ class TicketService:
         self,
         repository: TicketRepository | None = None,
         approval_ttl: timedelta = timedelta(minutes=30),
+        servicenow_service: ServiceNowService | None = None,
+        servicenow_enabled: bool = False,
     ) -> None:
         self._repository = repository or TicketRepository(SessionLocal)
         self._approval_ttl = approval_ttl
+        self._servicenow_service = servicenow_service
+        self._servicenow_enabled = servicenow_enabled
+
+    def _integrate_servicenow(
+        self,
+        ticket: Ticket,
+    ) -> Ticket:
+        if not self._servicenow_enabled:
+            return ticket
+
+        service = self._servicenow_service or ServiceNowService()
+        try:
+            caller = service.get_user_details(service.username)
+            caller_sys_id = caller.get("sys_id") if caller.get("success") else None
+            if not caller_sys_id:
+                reason = str(
+                    caller.get("error")
+                    or "Configured ServiceNow user lookup returned no sys_id."
+                )
+                logger.error(
+                    "ServiceNow caller lookup failed ticket_id=%s error=%s",
+                    ticket.ticket_id,
+                    reason,
+                )
+                return self._record_servicenow_failure(ticket, reason)
+
+            result = service.create_incident(
+                short_description=ticket.title,
+                description=ticket.description,
+                priority=ticket.priority,
+                category=ticket.category,
+                caller_id=str(caller_sys_id),
+            )
+        except Exception as exc:
+            logger.exception(
+                "ServiceNow incident creation raised an unexpected exception "
+                "ticket_id=%s",
+                ticket.ticket_id,
+            )
+            return self._record_servicenow_failure(
+                ticket,
+                f"{type(exc).__name__}: {exc}",
+            )
+
+        if not result.get("success"):
+            reason = str(
+                result.get("error")
+                or result.get("details")
+                or "Unknown ServiceNow error"
+            )
+            logger.error(
+                "ServiceNow incident creation failed ticket_id=%s "
+                "error_code=%s status_code=%s reason=%s",
+                ticket.ticket_id,
+                result.get("error_code"),
+                result.get("status_code"),
+                reason,
+            )
+            return self._record_servicenow_failure(ticket, reason)
+
+        incident_number = result.get("incident_number")
+        sys_id = result.get("sys_id")
+        reference_updates = {
+            "servicenow_incident_number": (
+                str(incident_number) if incident_number else None
+            ),
+            "servicenow_sys_id": str(sys_id) if sys_id else None,
+            "servicenow_integration_status": "created",
+            "servicenow_error": None,
+        }
+        updated = None
+        try:
+            updated = self._repository.set_servicenow_integration(
+                ticket.ticket_id,
+                incident_number=reference_updates["servicenow_incident_number"],
+                sys_id=reference_updates["servicenow_sys_id"],
+                status="created",
+            )
+        except TicketServiceError:
+            logger.exception(
+                "ServiceNow incident was created but its reference could not be "
+                "stored ticket_id=%s incident_number=%s",
+                ticket.ticket_id,
+                incident_number,
+            )
+        if updated is None:
+            logger.error(
+                "ServiceNow reference was not persisted ticket_id=%s",
+                ticket.ticket_id,
+            )
+            return ticket.model_copy(
+                update={
+                    **reference_updates,
+                    "servicenow_error": (
+                        "ServiceNow incident created, but its reference could "
+                        "not be stored in the DeskAI database."
+                    ),
+                }
+            )
+        logger.info(
+            "ServiceNow incident created ticket_id=%s incident_number=%s",
+            ticket.ticket_id,
+            incident_number,
+        )
+        return updated
+
+    def _record_servicenow_failure(
+        self,
+        ticket: Ticket,
+        reason: str,
+    ) -> Ticket:
+        try:
+            updated = self._repository.set_servicenow_integration(
+                ticket.ticket_id,
+                status="failed",
+                error=reason,
+            )
+        except TicketServiceError:
+            logger.exception(
+                "ServiceNow failure could not be stored ticket_id=%s",
+                ticket.ticket_id,
+            )
+            updated = None
+        if updated is not None:
+            return updated
+        return ticket.model_copy(
+            update={
+                "servicenow_integration_status": "failed",
+                "servicenow_error": reason,
+            }
+        )
 
     def create_ticket(self, request: TicketCreateRequest) -> Ticket:
         ticket = self._repository.create(request)
         logger.info("Ticket Created ticket_id=%s", ticket.ticket_id)
-        return ticket
+        return self._integrate_servicenow(ticket)
 
     def get_ticket(self, ticket_id: str) -> Ticket:
         ticket = self._repository.get(ticket_id)
@@ -185,7 +319,7 @@ class TicketService:
     def approve_ticket(self, approval_id: str | None, message: str) -> Ticket:
         ticket = self._repository.approve(approval_id, message)
         logger.info("Ticket Created ticket_id=%s after approval", ticket.ticket_id)
-        return ticket
+        return self._integrate_servicenow(ticket)
 
     def reject_ticket_approval(
         self, approval_id: str | None, message: str
@@ -197,4 +331,7 @@ class TicketService:
         return self._repository.analytics()
 
 
-ticket_service = TicketService()
+ticket_service = TicketService(
+    servicenow_service=ServiceNowService(),
+    servicenow_enabled=True,
+)

@@ -42,6 +42,10 @@ class Ticket(BaseModel):
     ticket_id: str
     ticket_type: TicketType | None = None
     ticket_number: str | None = None
+    servicenow_incident_number: str | None = None
+    servicenow_sys_id: str | None = None
+    servicenow_integration_status: Literal["created", "failed"] | None = None
+    servicenow_error: str | None = None
     title: str
     description: str
     priority: TicketPriority
@@ -138,6 +142,10 @@ class TicketApprovalResponse(BaseModel):
     assigned_group: str | None = None
     ticket: Ticket | None = None
     message: str | None = None
+    servicenow_incident_number: str | None = None
+    servicenow_sys_id: str | None = None
+    servicenow_integration_status: Literal["created", "failed"] | None = None
+    servicenow_error: str | None = None
 
 
 class TicketStatusResponse(BaseModel):

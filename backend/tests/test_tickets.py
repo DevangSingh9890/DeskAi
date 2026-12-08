@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
@@ -171,6 +172,112 @@ class TicketServiceTests(unittest.TestCase):
         )
         self.assertEqual(restarted_service.get_ticket(first.ticket_id), first)
 
+    def test_create_ticket_stores_successful_servicenow_reference(self) -> None:
+        servicenow = Mock()
+        servicenow.username = "integration.user"
+        servicenow.get_user_details.return_value = {
+            "success": True,
+            "sys_id": "c" * 32,
+        }
+        servicenow.create_incident.return_value = {
+            "success": True,
+            "incident_number": "INC0010004",
+            "sys_id": "a" * 32,
+            "status": "created",
+        }
+        service = TicketService(
+            TicketRepository(self.session_factory),
+            servicenow_service=servicenow,
+            servicenow_enabled=True,
+        )
+
+        ticket = service.create_ticket(
+            TicketCreateRequest(
+                title="VPN connection failure",
+                description=self.message,
+                priority="High",
+                category="Network",
+                subcategory="VPN",
+                assigned_group="Network Support",
+            )
+        )
+
+        self.assertEqual(ticket.servicenow_incident_number, "INC0010004")
+        self.assertEqual(ticket.servicenow_sys_id, "a" * 32)
+        self.assertEqual(ticket.servicenow_integration_status, "created")
+        self.assertIsNone(ticket.servicenow_error)
+        servicenow.get_user_details.assert_called_once_with("integration.user")
+        servicenow.create_incident.assert_called_once_with(
+            short_description="VPN connection failure",
+            description=self.message,
+            priority="High",
+            category="Network",
+            caller_id="c" * 32,
+        )
+
+    def test_create_ticket_survives_servicenow_failure(self) -> None:
+        servicenow = Mock()
+        servicenow.username = "integration.user"
+        servicenow.get_user_details.return_value = {
+            "success": True,
+            "sys_id": "c" * 32,
+        }
+        servicenow.create_incident.return_value = {
+            "success": False,
+            "status_code": 503,
+            "error_code": "CONNECTION_ERROR",
+            "error": "Could not connect to ServiceNow.",
+        }
+        service = TicketService(
+            TicketRepository(self.session_factory),
+            servicenow_service=servicenow,
+            servicenow_enabled=True,
+        )
+
+        ticket = service.create_ticket(
+            TicketCreateRequest(
+                title="VPN connection failure",
+                description=self.message,
+                priority="High",
+                category="Network",
+                subcategory="VPN",
+                assigned_group="Network Support",
+            )
+        )
+
+        self.assertTrue(ticket.ticket_id.startswith("INC-"))
+        self.assertEqual(ticket.servicenow_integration_status, "failed")
+        self.assertIn("Could not connect", ticket.servicenow_error or "")
+
+    def test_create_ticket_does_not_send_incident_without_resolved_caller(self) -> None:
+        servicenow = Mock()
+        servicenow.username = "missing.user"
+        servicenow.get_user_details.return_value = {
+            "success": False,
+            "error": "ServiceNow user was not found.",
+        }
+        service = TicketService(
+            TicketRepository(self.session_factory),
+            servicenow_service=servicenow,
+            servicenow_enabled=True,
+        )
+
+        ticket = service.create_ticket(
+            TicketCreateRequest(
+                title="VPN connection failure",
+                description=self.message,
+                priority="High",
+                category="Network",
+                subcategory="VPN",
+                assigned_group="Network Support",
+            )
+        )
+
+        self.assertTrue(ticket.ticket_id.startswith("INC-"))
+        self.assertEqual(ticket.servicenow_integration_status, "failed")
+        self.assertIn("user was not found", ticket.servicenow_error or "")
+        servicenow.create_incident.assert_not_called()
+
     def test_ticket_update_status_and_similar_search(self) -> None:
         ticket = self.service.create_ticket(
             TicketCreateRequest(
@@ -231,8 +338,25 @@ class TicketApiTests(unittest.TestCase):
         app.dependency_overrides[get_db] = override_get_db
         self.client = TestClient(app)
         self.service = TicketService(TicketRepository(self.session_factory))
+        self.servicenow_mock = Mock()
+        self.servicenow_mock.username = "integration.user"
+        self.servicenow_mock.get_user_details.return_value = {
+            "success": True,
+            "sys_id": "c" * 32,
+        }
+        self.servicenow_mock.create_incident.return_value = {
+            "success": False,
+            "error_code": "TEST_UNAVAILABLE",
+            "error": "ServiceNow disabled in test",
+        }
+        self.servicenow_patcher = patch(
+            "app.routes.tickets.ServiceNowService",
+            return_value=self.servicenow_mock,
+        )
+        self.servicenow_patcher.start()
 
     def tearDown(self) -> None:
+        self.servicenow_patcher.stop()
         app.dependency_overrides.clear()
         self.engine.dispose()
 
@@ -253,6 +377,7 @@ class TicketApiTests(unittest.TestCase):
         ticket = response.json()
         ticket_id = ticket["ticket_id"]
         self.assertEqual(ticket["status"], "Open")
+        self.assertEqual(ticket["servicenow_integration_status"], "failed")
 
         listing = self.client.get("/api/tickets")
         self.assertEqual(listing.status_code, 200)
@@ -275,6 +400,40 @@ class TicketApiTests(unittest.TestCase):
         )
         self.assertEqual(similar.status_code, 200)
         self.assertTrue(any(item["ticket_id"] == ticket_id for item in similar.json()))
+
+    def test_ticket_creation_endpoint_creates_and_returns_servicenow_reference(self) -> None:
+        self.servicenow_mock.create_incident.return_value = {
+            "success": True,
+            "incident_number": "INC0010005",
+            "sys_id": "b" * 32,
+            "status": "created",
+        }
+
+        response = self.client.post(
+            "/api/tickets",
+            json={
+                "title": "VPN connection failure",
+                "description": "VPN cannot connect after password reset",
+                "priority": "High",
+                "category": "Network",
+                "subcategory": "VPN",
+                "assigned_group": "Network Support",
+            },
+        )
+
+        self.assertEqual(response.status_code, 201)
+        ticket = response.json()
+        self.assertEqual(ticket["ticket_number"], ticket["ticket_id"])
+        self.assertEqual(ticket["servicenow_incident_number"], "INC0010005")
+        self.assertEqual(ticket["servicenow_sys_id"], "b" * 32)
+        self.assertEqual(ticket["servicenow_integration_status"], "created")
+        self.servicenow_mock.create_incident.assert_called_once_with(
+            short_description="VPN connection failure",
+            description="VPN cannot connect after password reset",
+            priority="High",
+            category="Network",
+            caller_id="c" * 32,
+        )
 
     def test_approval_endpoint_creates_a_ticket_only_for_pending_recommendation(self) -> None:
         message = "My VPN is not connecting and a meeting starts soon."

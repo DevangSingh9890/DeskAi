@@ -17,6 +17,10 @@ export interface Ticket {
   ticket_id: string
   ticket_type: 'incident' | 'service_request' | null
   ticket_number: string | null
+  servicenow_incident_number?: string | null
+  servicenow_sys_id?: string | null
+  servicenow_integration_status?: 'created' | 'failed' | null
+  servicenow_error?: string | null
   title: string
   description: string
   priority: TicketPriority

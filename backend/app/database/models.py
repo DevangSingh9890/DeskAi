@@ -52,6 +52,16 @@ class TicketRecord(Base):
     similar_incidents: Mapped[list[dict[str, Any]] | None] = mapped_column(
         JSON, nullable=True
     )
+    servicenow_incident_number: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, index=True
+    )
+    servicenow_sys_id: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, index=True
+    )
+    servicenow_integration_status: Mapped[str | None] = mapped_column(
+        String(20), nullable=True
+    )
+    servicenow_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class TicketSequenceRecord(Base):
