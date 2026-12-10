@@ -3,17 +3,14 @@ import type {
   TicketApprovalState,
   TicketRecommendation,
   TicketStatusInfo,
-  SimilarTicket,
 } from '../types/ticket'
 import { ApprovalCard } from './ApprovalCard'
-import { SimilarTicketsCard } from './SimilarTicketsCard'
 import { TicketCreatedCard } from './TicketCreatedCard'
 import { TicketStatusCard } from './TicketStatusCard'
 
 interface TicketRecommendationCardProps {
   recommendation?: TicketRecommendation | null
   status?: TicketStatusInfo | null
-  similarTickets?: SimilarTicket[] | null
   approvalState?: TicketApprovalState
   approvalError?: string
   createdTicket?: Ticket
@@ -24,7 +21,6 @@ interface TicketRecommendationCardProps {
 export function TicketRecommendationCard({
   recommendation,
   status,
-  similarTickets,
   approvalState = 'pending',
   approvalError,
   createdTicket,
@@ -35,10 +31,6 @@ export function TicketRecommendationCard({
 
   if (recommendation.action === 'check_ticket_status') {
     return <TicketStatusCard status={status} />
-  }
-
-  if (recommendation.action === 'find_similar_incidents') {
-    return <SimilarTicketsCard tickets={similarTickets ?? []} />
   }
 
   if (!recommendation.ticket_recommended && recommendation.action !== 'create_ticket') {

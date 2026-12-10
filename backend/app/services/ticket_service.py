@@ -20,9 +20,16 @@ from app.services.ticket_errors import (
     TicketNotFoundError,
     TicketServiceError,
 )
+from app.services.historical_resolution_service import (
+    HistoricalResolutionError,
+    index_resolved_ticket,
+    remove_historical_resolution,
+    search_historical_resolutions,
+)
 from app.services.servicenow_service import ServiceNowService
 
 logger = logging.getLogger(__name__)
+SIMILAR_TICKET_RELEVANCE_THRESHOLD = 0.70
 
 
 class TicketService:
@@ -217,6 +224,20 @@ class TicketService:
         *,
         actor: str = "System",
     ) -> Ticket:
+        ticket, _ = self.update_ticket_with_index_status(
+            ticket_id,
+            request,
+            actor=actor,
+        )
+        return ticket
+
+    def update_ticket_with_index_status(
+        self,
+        ticket_id: str,
+        request: TicketUpdateRequest,
+        *,
+        actor: str = "System",
+    ) -> tuple[Ticket, bool]:
         changes = request.model_dump(exclude_unset=True)
         if not changes:
             raise ValueError("At least one ticket field must be provided.")
@@ -224,7 +245,27 @@ class TicketService:
         if ticket is None:
             raise TicketNotFoundError(f"Ticket {ticket_id} was not found.")
         logger.info("Ticket Updated ticket_id=%s", ticket.ticket_id)
-        return ticket
+        indexed = False
+        if ticket.status in {"Resolved", "Closed"}:
+            try:
+                index_resolved_ticket(ticket)
+                indexed = True
+            except HistoricalResolutionError:
+                logger.exception(
+                    "Resolved ticket could not be added to historical knowledge "
+                    "ticket_id=%s",
+                    ticket.ticket_id,
+                )
+        elif "status" in changes:
+            try:
+                remove_historical_resolution(ticket.ticket_id)
+            except HistoricalResolutionError:
+                logger.exception(
+                    "Historical knowledge could not be removed for active ticket "
+                    "ticket_id=%s",
+                    ticket.ticket_id,
+                )
+        return ticket, indexed
 
     def assign_ticket(
         self,
@@ -271,13 +312,55 @@ class TicketService:
         priority: str | None = None,
         limit: int = 5,
     ) -> list[SimilarTicket]:
-        logger.info("Similar Incidents Searched query=%r", query[:160])
-        return self._repository.search_similar(
-            query,
-            category=category,
-            priority=priority,
-            limit=limit,
+        logger.info(
+            "Similar historical incidents searched query=%r "
+            "category_hint=%s priority_hint=%s",
+            query[:160],
+            category,
+            priority,
         )
+        try:
+            results = search_historical_resolutions(
+                query,
+                top_k=limit,
+                relevance_threshold=SIMILAR_TICKET_RELEVANCE_THRESHOLD,
+            )
+        except HistoricalResolutionError as exc:
+            logger.error("Similar historical incident search failed: %s", exc)
+            raise TicketServiceError(
+                "Similar historical incident search is unavailable."
+            ) from exc
+
+        similar_tickets: list[SimilarTicket] = []
+        for result in results:
+            metadata = result.get("metadata")
+            if not isinstance(metadata, dict):
+                logger.warning(
+                    "Skipping historical incident with invalid metadata id=%s",
+                    result.get("id"),
+                )
+                continue
+
+            ticket_id = result["id"]
+            ticket_number = (
+                metadata.get("deskai_ticket_number")
+                or metadata.get("servicenow_incident_number")
+                or ticket_id
+            )
+            resolution = metadata.get("final_resolution")
+            if resolution == "Not recorded.":
+                resolution = None
+            similar_tickets.append(
+                SimilarTicket(
+                    ticket_id=ticket_id,
+                    ticket_number=ticket_number,
+                    category=metadata["category"],
+                    priority=metadata["priority"],
+                    summary=metadata["issue_summary"],
+                    resolution=resolution,
+                )
+            )
+        return similar_tickets
 
     def request_ticket_approval(
         self,

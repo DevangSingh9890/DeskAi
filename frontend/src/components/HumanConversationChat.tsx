@@ -323,18 +323,50 @@ export function HumanConversationChat({
           onScroll={handleHistoryScroll}
           aria-live="polite"
         >
-          {renderedMessages.map(({ message, role, grouped }) => (
-            role === 'system' ? (
-              <div className="human-admin-system-event" key={message.id}>
-                <span>{message.message}</span>
-                <time dateTime={message.created_at}>
-                  {new Date(message.created_at).toLocaleTimeString([], {
-                    hour: 'numeric',
-                    minute: '2-digit',
-                  })}
-                </time>
-              </div>
-            ) : (
+          {renderedMessages.map(({ message, role, grouped }) => {
+            if (role === 'system') {
+              const isHistoricalResolutionSaved = message.message.startsWith(
+                'Historical Resolution Saved',
+              )
+              const confirmation = message.message.replace(
+                /^Historical Resolution Saved\s*-\s*/,
+                '',
+              )
+              return (
+                <div
+                  className={`human-admin-system-event${
+                    isHistoricalResolutionSaved
+                      ? ' human-admin-system-event--success'
+                      : ''
+                  }`}
+                  key={message.id}
+                  role="status"
+                >
+                  {isHistoricalResolutionSaved ? (
+                    <>
+                      <span aria-hidden="true">✓</span>
+                      <div className="human-admin-system-event__content">
+                        <strong>Historical Resolution Learned</strong>
+                        <span>
+                          {confirmation ||
+                            'DeskAI has learned from this incident. Future users can benefit from this resolution.'}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <span>{message.message}</span>
+                  )}
+                  <time dateTime={message.created_at}>
+                    {new Date(message.created_at).toLocaleTimeString([], {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </time>
+                </div>
+              )
+            }
+
+            return (
             <article
               className={`human-admin-message human-admin-message--${role}${grouped ? ' human-admin-message--grouped' : ''}`}
               key={message.id}
@@ -369,7 +401,7 @@ export function HumanConversationChat({
               </div>
             </article>
             )
-          ))}
+          })}
           {!currentDetail && <p className="human-queue-empty">Loading conversation…</p>}
           <div ref={endRef} />
         </div>

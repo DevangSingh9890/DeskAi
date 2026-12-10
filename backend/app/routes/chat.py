@@ -1,5 +1,6 @@
 import logging
 from secrets import compare_digest
+from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import ValidationError
@@ -25,6 +26,11 @@ from app.services.groq_service import (
     generate_response,
     generate_refined_response,
 )
+from app.services.historical_resolution_service import (
+    HistoricalResolutionError,
+    format_historical_resolution_notice,
+    search_historical_resolutions,
+)
 from app.services.rag_service import (
     VectorStoreError,
     get_chroma_diagnostics,
@@ -40,6 +46,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 NO_KNOWLEDGE_RESPONSE = "I could not find this information in the knowledge base."
+
+
+def _search_historical_resolutions(message: str) -> list[dict[str, Any]]:
+    try:
+        return search_historical_resolutions(message)
+    except HistoricalResolutionError as exc:
+        logger.warning("Historical resolution search skipped: %s", exc)
+        return []
 
 
 @router.get("/debug/config")
@@ -131,13 +145,22 @@ def chat(request: ChatRequest) -> ChatResponse:
             detail="The knowledge base is unavailable.",
         ) from exc
 
-    if not results:
+    historical_resolutions = _search_historical_resolutions(request.message)
+    historical_notice = format_historical_resolution_notice(
+        historical_resolutions
+    )
+    if not results and not historical_resolutions:
         return ChatResponse(
             response=NO_KNOWLEDGE_RESPONSE,
             classification=classification,
         )
 
-    context = build_retrieval_context(results)
+    context_parts = [build_retrieval_context(results)] if results else []
+    if historical_notice:
+        context_parts.append(
+            "Historical resolved incidents:\n" + historical_notice
+        )
+    context = "\n\n".join(context_parts)
     sources = list(
         dict.fromkeys(
             result["metadata"]["filename"]
@@ -160,6 +183,8 @@ def chat(request: ChatRequest) -> ChatResponse:
             detail="Unable to generate a response at this time.",
         ) from exc
 
+    if historical_notice:
+        response = f"{historical_notice}\n\n{response}"
     if sources and response != NO_KNOWLEDGE_RESPONSE:
         response = f"{response}\n\nSources: {', '.join(sources)}"
     return ChatResponse(response=response, classification=classification)
@@ -169,6 +194,11 @@ def chat(request: ChatRequest) -> ChatResponse:
 def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
     if request.refinement_context is not None:
         refinement = request.refinement_context
+        historical_resolutions = _search_historical_resolutions(request.message)
+        if historical_resolutions:
+            refinement = refinement.model_copy(
+                update={"historical_resolutions": historical_resolutions}
+            )
         logger.info("Agent chat refinement started using supplied retrieval context")
         try:
             response = generate_refined_response(
@@ -196,6 +226,11 @@ def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
                 detail="The AI service could not generate a refined response.",
             ) from exc
 
+        historical_notice = format_historical_resolution_notice(
+            historical_resolutions
+        )
+        if historical_notice:
+            response = f"{historical_notice}\n\n{response}"
         return AgentChatResponse(
             classification=refinement.classification,
             knowledge_sources=refinement.knowledge_sources,

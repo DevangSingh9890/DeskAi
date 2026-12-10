@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../types/chat'
+import { AssistantResponseView } from './AssistantResponseView'
 import { SatisfactionWidget } from './SatisfactionWidget'
 import { TicketRecommendationCard } from './TicketRecommendationCard'
 import { TicketCreatedCard } from './TicketCreatedCard'
@@ -66,9 +67,16 @@ export function MessageBubble({
             })}
           </time>
         </div>
-        <div className={`message-bubble ${isAssistant ? 'message-bubble--assistant' : 'message-bubble--user'}`}>
-          {message.content}
-        </div>
+        {isAssistant && message.agentResponse ? (
+          <AssistantResponseView
+            content={message.content}
+            response={message.agentResponse}
+          />
+        ) : (
+          <div className={`message-bubble ${isAssistant ? 'message-bubble--assistant' : 'message-bubble--user'}`}>
+            {message.content}
+          </div>
+        )}
         {isAssistant &&
           message.agentResponse &&
           !message.handoffRecommended &&
@@ -81,7 +89,6 @@ export function MessageBubble({
           <TicketRecommendationCard
             recommendation={message.agentResponse.ticket_recommendation}
             status={message.agentResponse.ticket_status}
-            similarTickets={message.agentResponse.similar_tickets}
             approvalState={message.ticketApprovalState}
             approvalError={message.ticketApprovalError}
             createdTicket={message.createdTicket}

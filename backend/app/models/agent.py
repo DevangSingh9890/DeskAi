@@ -23,6 +23,7 @@ class AgentRefinementContext(BaseModel):
     troubleshooting: dict[str, Any] = Field(default_factory=dict)
     knowledge_sources: list[str] = Field(default_factory=list)
     knowledge_results: list[dict[str, Any]] = Field(default_factory=list)
+    historical_resolutions: list[dict[str, Any]] = Field(default_factory=list)
     ticket_recommendation: TicketRecommendation | None = None
     similar_tickets: list[SimilarTicket] = Field(default_factory=list)
     ticket_status: TicketStatusResponse | None = None

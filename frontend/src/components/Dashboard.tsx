@@ -6,7 +6,7 @@ import {
   sendAgentChatMessage,
 } from '../services/api'
 import type { AgentRefinementContext, ChatMessage } from '../types/chat'
-import type { TicketCreateRequest, TicketPriority } from '../types/ticket'
+import type { Ticket, TicketCreateRequest, TicketPriority } from '../types/ticket'
 import {
   approveTicket,
   createTicket,
@@ -158,6 +158,7 @@ interface LocalConversation {
 export function Dashboard({ onNavigate }: DashboardProps) {
   const [handoffConversationId, setHandoffConversationId] = useState<string | null>(null)
   const [handoffDisplayId, setHandoffDisplayId] = useState<string | null>(null)
+  const [handoffTicket, setHandoffTicket] = useState<Ticket | null>(null)
   const [showHandoffPopup, setShowHandoffPopup] = useState(false)
   const [isHandoffPending, setIsHandoffPending] = useState(false)
   const [handoffError, setHandoffError] = useState<string | null>(null)
@@ -455,6 +456,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
       )
       setHandoffConversationId(created.conversation_id)
       setHandoffDisplayId(formatServiceRequestId(created.id))
+      setHandoffTicket(ticket)
       setShowHandoffPopup(true)
       setMessages((currentMessages) =>
         currentMessages.map((message) =>
@@ -694,9 +696,13 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         </div>
       </div>
 
-      {showHandoffPopup && handoffConversationId && handoffDisplayId && (
+      {showHandoffPopup &&
+        handoffConversationId &&
+        handoffDisplayId &&
+        handoffTicket && (
         <HumanSupportPopup
           displayId={handoffDisplayId}
+          ticket={handoffTicket}
           onClose={() => setShowHandoffPopup(false)}
         />
       )}

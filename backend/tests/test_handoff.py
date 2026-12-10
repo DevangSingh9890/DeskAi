@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
@@ -6,8 +7,10 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database.database import Base
+from app.database.models import TicketRecord
 from app.database.session import get_db
 from app.main import app
+from app.services.historical_resolution_service import HistoricalResolutionError
 
 
 class HumanHandoffRouteTests(unittest.TestCase):
@@ -72,6 +75,28 @@ class HumanHandoffRouteTests(unittest.TestCase):
             "priority": "High",
             "category": "Network",
         }
+
+    def create_linked_ticket(self) -> None:
+        with self.session_factory() as database:
+            database.add(
+                TicketRecord(
+                    ticket_id="INC-00042",
+                    ticket_type="incident",
+                    ticket_number="INC-00042",
+                    title="VPN login fails",
+                    description="VPN login fails",
+                    category="Network",
+                    subcategory="VPN",
+                    priority="High",
+                    status="Open",
+                    assigned_group="Network Support",
+                    created_by="user",
+                    servicenow_incident_number="INC0010042",
+                    servicenow_sys_id="a" * 32,
+                    servicenow_integration_status="created",
+                )
+            )
+            database.commit()
 
     def test_create_request_persists_transcript_and_context(self) -> None:
         response = self.client.post(
@@ -155,6 +180,171 @@ class HumanHandoffRouteTests(unittest.TestCase):
             self.client.post(f"/api/handoff/{conversation_id}/accept").status_code,
             409,
         )
+
+    def test_handoff_transcript_messages_and_resolution_sync_to_linked_incident(self) -> None:
+        self.create_linked_ticket()
+        with (
+            patch("app.routes.handoff.ServiceNowService") as service_factory,
+            patch("app.services.ticket_service.index_resolved_ticket") as index_ticket,
+        ):
+            service = service_factory.return_value.__enter__.return_value
+            service.update_incident.return_value = {"success": True}
+
+            handoff_request = self.create_request()
+            handoff_request["ticket_id"] = "INC-00042"
+            handoff_request["context"]["ai_summary"] = (
+                "VPN login remains unavailable after troubleshooting."
+            )
+            created = self.client.post(
+                "/api/handoff/request",
+                json=handoff_request,
+            )
+            self.assertEqual(created.status_code, 201)
+            conversation_id = created.json()["conversation_id"]
+
+            initial_notes = [
+                call.kwargs["work_notes"]
+                for call in service.update_incident.call_args_list
+            ]
+            self.assertTrue(any("[AI SUMMARY]" in note for note in initial_notes))
+            self.assertTrue(any("[USER]\nVPN login fails" in note for note in initial_notes))
+            self.assertTrue(
+                any(
+                    "[DESKAI]\nI could not find a matching knowledge article."
+                    in note
+                    for note in initial_notes
+                )
+            )
+
+            accepted = self.client.post(
+                f"/api/handoff/{conversation_id}/accept"
+            )
+            self.assertEqual(accepted.status_code, 200)
+
+            sent = self.client.post(
+                f"/api/handoff/{conversation_id}/messages",
+                json={
+                    "sender_type": "agent",
+                    "message": "I checked your VPN certificate.",
+                },
+            )
+            self.assertEqual(sent.status_code, 201)
+            latest_note = service.update_incident.call_args.kwargs["work_notes"]
+            self.assertTrue(
+                latest_note.startswith(
+                    "[HUMAN AGENT]\nI checked your VPN certificate."
+                )
+            )
+            self.assertIn("Timestamp:", latest_note)
+
+            user_message = self.client.post(
+                f"/api/handoff/{conversation_id}/messages",
+                json={
+                    "sender_type": "user",
+                    "message": "It's working now.",
+                },
+            )
+            self.assertEqual(user_message.status_code, 201)
+            user_note = service.update_incident.call_args.kwargs["work_notes"]
+            self.assertTrue(
+                user_note.startswith("[USER]\nIt's working now.")
+            )
+
+            resolved = self.client.post(
+                f"/api/handoff/{conversation_id}/resolve"
+            )
+            self.assertEqual(resolved.status_code, 200)
+            resolution_note = service.update_incident.call_args.kwargs["work_notes"]
+            self.assertIn("[RESOLUTION]", resolution_note)
+            self.assertIn(conversation_id, resolution_note)
+            index_ticket.assert_called_once()
+            self.assertEqual(index_ticket.call_args.args[0].status, "Closed")
+
+            with self.session_factory() as database:
+                ticket = database.query(TicketRecord).filter_by(
+                    ticket_id="INC-00042"
+                ).one()
+                self.assertEqual(ticket.status, "Closed")
+            messages = self.client.get(
+                f"/api/handoff/{conversation_id}/messages"
+            ).json()["messages"]
+            self.assertTrue(
+                any(
+                    message["sender_type"] == "system"
+                    and message["message"].startswith(
+                        "Historical Resolution Saved"
+                    )
+                    for message in messages
+                )
+            )
+
+            self.assertTrue(
+                all(
+                    call.args[0] == "INC0010042"
+                    for call in service.update_incident.call_args_list
+                )
+            )
+
+    def test_index_failure_does_not_block_resolution_or_show_success_event(self) -> None:
+        self.create_linked_ticket()
+        with (
+            patch("app.routes.handoff.ServiceNowService") as service_factory,
+            patch(
+                "app.services.ticket_service.index_resolved_ticket",
+                side_effect=HistoricalResolutionError("Chroma unavailable"),
+            ),
+        ):
+            service = service_factory.return_value.__enter__.return_value
+            service.update_incident.return_value = {"success": True}
+            handoff_request = self.create_request()
+            handoff_request["ticket_id"] = "INC-00042"
+            created = self.client.post(
+                "/api/handoff/request",
+                json=handoff_request,
+            ).json()
+            conversation_id = created["conversation_id"]
+            self.client.post(f"/api/handoff/{conversation_id}/accept")
+
+            resolved = self.client.post(
+                f"/api/handoff/{conversation_id}/resolve"
+            )
+
+        self.assertEqual(resolved.status_code, 200)
+        self.assertEqual(resolved.json()["status"], "Closed")
+        with self.session_factory() as database:
+            ticket = database.query(TicketRecord).filter_by(
+                ticket_id="INC-00042"
+            ).one()
+            self.assertEqual(ticket.status, "Closed")
+        messages = self.client.get(
+            f"/api/handoff/{conversation_id}/messages"
+        ).json()["messages"]
+        self.assertFalse(
+            any(
+                message["message"].startswith("Historical Resolution Saved")
+                for message in messages
+            )
+        )
+
+    def test_servicenow_sync_failure_does_not_fail_handoff_creation(self) -> None:
+        self.create_linked_ticket()
+        with patch("app.routes.handoff.ServiceNowService") as service_factory:
+            service = service_factory.return_value.__enter__.return_value
+            service.update_incident.return_value = {
+                "success": False,
+                "error_code": "CONNECTION_ERROR",
+                "error": "ServiceNow unavailable",
+            }
+
+            handoff_request = self.create_request()
+            handoff_request["ticket_id"] = "INC-00042"
+            response = self.client.post(
+                "/api/handoff/request",
+                json=handoff_request,
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["status"], "Pending")
 
     def test_accept_uses_default_support_engineer_without_body(self) -> None:
         created = self.client.post(

@@ -15,6 +15,12 @@ from app.graphs.service_desk_graph import run_service_desk_graph
 class ServiceDeskGraphTests(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(app)
+        history_patch = patch(
+            "app.agents.historical_resolution_agent.search_historical_resolutions",
+            return_value=[],
+        )
+        self.search_historical_mock = history_patch.start()
+        self.addCleanup(history_patch.stop)
         self.classification = IncidentClassification(
             issue="VPN connection failure",
             category="Network",
@@ -26,6 +32,21 @@ class ServiceDeskGraphTests(unittest.TestCase):
         )
 
     def test_agent_chat_runs_graph_and_returns_sources_and_troubleshooting(self) -> None:
+        self.search_historical_mock.return_value = [
+            {
+                "id": "INC-10001",
+                "content": "VPN certificate expired; reissue it.",
+                "metadata": {
+                    "issue_summary": "VPN authentication failure",
+                    "resolution_summary": (
+                        "Root cause: expired VPN certificate.\n"
+                        "Final resolution: Reissued the certificate."
+                    ),
+                    "status": "Resolved",
+                },
+                "score": 0.9,
+            }
+        ]
         with (
             patch(
                 "app.agents.supervisor_agent.generate_json_response",
@@ -86,6 +107,9 @@ class ServiceDeskGraphTests(unittest.TestCase):
             },
         )
         self.assertIn("Sources: VPN Guide.pdf", body["response"])
+        self.assertIn("Similar historical incident found.", body["response"])
+        self.assertIn("VPN authentication failure", body["response"])
+        self.assertIn("Reissued the certificate.", body["response"])
         supervisor.assert_called_once()
         classifier.assert_called_once_with("My VPN is not connecting")
         search.assert_called_once_with("My VPN is not connecting", top_k=4)

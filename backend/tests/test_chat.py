@@ -41,6 +41,12 @@ class ChatRouteTests(unittest.TestCase):
         )
         self.classify_mock = classify_patch.start()
         self.addCleanup(classify_patch.stop)
+        history_patch = patch(
+            "app.routes.chat.search_historical_resolutions",
+            return_value=[],
+        )
+        self.search_historical_mock = history_patch.start()
+        self.addCleanup(history_patch.stop)
 
     def test_health_check(self) -> None:
         response = self.client.get("/")
@@ -253,6 +259,43 @@ class ChatRouteTests(unittest.TestCase):
         generate_response_mock.assert_not_called()
         search_knowledge_mock.assert_called_once_with("Help")
         self.classify_mock.assert_called_once_with("Help")
+
+    @patch("app.routes.chat.search_knowledge", return_value=[])
+    @patch("app.routes.chat.generate_response", return_value="Try reconnecting.")
+    def test_chat_uses_historical_resolution_without_pdf_matches(
+        self,
+        generate_response_mock: MagicMock,
+        search_knowledge_mock: MagicMock,
+    ) -> None:
+        self.search_historical_mock.return_value = [
+            {
+                "id": "INC-10001",
+                "content": "VPN certificate expired; reissue it.",
+                "metadata": {
+                    "issue_summary": "VPN authentication failure",
+                    "resolution_summary": (
+                        "Root cause: expired VPN certificate.\n"
+                        "Final resolution: Reissued the certificate."
+                    ),
+                    "status": "Resolved",
+                },
+                "score": 0.9,
+            }
+        ]
+
+        response = self.client.post(
+            "/api/chat",
+            json={"message": "My VPN is not connecting"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        response_text = response.json()["response"]
+        self.assertIn("Similar historical incident found.", response_text)
+        self.assertIn("Previous issue: VPN authentication failure", response_text)
+        self.assertIn("Reissued the certificate.", response_text)
+        generate_response_mock.assert_called_once()
+        self.assertIn("Historical resolved incidents", generate_response_mock.call_args.args[1])
+        search_knowledge_mock.assert_called_once_with("My VPN is not connecting")
 
     @patch(
         "app.routes.chat.search_knowledge",

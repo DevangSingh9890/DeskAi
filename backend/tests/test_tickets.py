@@ -43,6 +43,17 @@ class TicketServiceTests(unittest.TestCase):
         )
         Base.metadata.create_all(bind=self.engine)
         self.service = TicketService(TicketRepository(self.session_factory))
+        index_patch = patch("app.services.ticket_service.index_resolved_ticket")
+        remove_patch = patch("app.services.ticket_service.remove_historical_resolution")
+        self.index_historical_resolution = index_patch.start()
+        self.remove_historical_resolution = remove_patch.start()
+        self.addCleanup(index_patch.stop)
+        self.addCleanup(remove_patch.stop)
+        search_patch = patch(
+            "app.services.ticket_service.search_historical_resolutions"
+        )
+        self.search_historical_resolutions = search_patch.start()
+        self.addCleanup(search_patch.stop)
         self.message = "My VPN is not connecting"
         self.classification = {
             "issue": "VPN connection failure",
@@ -297,6 +308,21 @@ class TicketServiceTests(unittest.TestCase):
                 resolution="Reset the VPN client profile.",
             ),
         )
+        self.search_historical_resolutions.return_value = [
+            {
+                "id": ticket.ticket_id,
+                "content": "Resolved VPN fix",
+                "metadata": {
+                    "issue_summary": "VPN connection failure",
+                    "category": "Network",
+                    "priority": "High",
+                    "final_resolution": "Reset the VPN client profile.",
+                    "deskai_ticket_number": ticket.ticket_number,
+                    "status": "Resolved",
+                },
+                "score": 0.82,
+            }
+        ]
         similar = self.service.search_similar_tickets(
             "VPN connection failure",
             category="Network",
@@ -307,10 +333,55 @@ class TicketServiceTests(unittest.TestCase):
         self.assertEqual(status.status, "Resolved")
         self.assertEqual(similar[0].ticket_id, ticket.ticket_id)
         self.assertEqual(similar[0].resolution, "Reset the VPN client profile.")
+        self.search_historical_resolutions.assert_called_once_with(
+            "VPN connection failure",
+            top_k=5,
+            relevance_threshold=0.70,
+        )
 
         restarted_service = TicketService(TicketRepository(self.session_factory))
         persisted_status = restarted_service.get_ticket_status(ticket.ticket_id)
         self.assertEqual(persisted_status.status, "Resolved")
+
+    def test_terminal_status_changes_index_and_reopen_removes_resolution(self) -> None:
+        ticket = self.service.create_ticket(
+            TicketCreateRequest(
+                title="VPN connection failure",
+                description="The VPN client cannot connect.",
+                priority="High",
+                category="Network",
+                subcategory="VPN",
+                assigned_group="Network Support",
+            )
+        )
+
+        self.service.update_ticket(
+            ticket.ticket_id,
+            TicketUpdateRequest(status="In Progress"),
+        )
+        self.index_historical_resolution.assert_not_called()
+
+        resolved = self.service.update_ticket(
+            ticket.ticket_id,
+            TicketUpdateRequest(
+                status="Resolved",
+                resolution="Reissued the VPN certificate.",
+            ),
+        )
+        self.index_historical_resolution.assert_called_once_with(resolved)
+
+        self.service.update_ticket(
+            ticket.ticket_id,
+            TicketUpdateRequest(status="Closed"),
+        )
+        self.assertEqual(self.index_historical_resolution.call_count, 2)
+
+        self.service.update_ticket(
+            ticket.ticket_id,
+            TicketUpdateRequest(status="In Progress"),
+        )
+        self.assertEqual(self.remove_historical_resolution.call_count, 2)
+        self.remove_historical_resolution.assert_called_with(ticket.ticket_id)
 
 
 class TicketApiTests(unittest.TestCase):
@@ -338,6 +409,17 @@ class TicketApiTests(unittest.TestCase):
         app.dependency_overrides[get_db] = override_get_db
         self.client = TestClient(app)
         self.service = TicketService(TicketRepository(self.session_factory))
+        index_patch = patch("app.services.ticket_service.index_resolved_ticket")
+        remove_patch = patch("app.services.ticket_service.remove_historical_resolution")
+        self.index_historical_resolution = index_patch.start()
+        self.remove_historical_resolution = remove_patch.start()
+        self.addCleanup(index_patch.stop)
+        self.addCleanup(remove_patch.stop)
+        search_patch = patch(
+            "app.services.ticket_service.search_historical_resolutions"
+        )
+        self.search_historical_resolutions = search_patch.start()
+        self.addCleanup(search_patch.stop)
         self.servicenow_mock = Mock()
         self.servicenow_mock.username = "integration.user"
         self.servicenow_mock.get_user_details.return_value = {
@@ -393,6 +475,21 @@ class TicketApiTests(unittest.TestCase):
         status_response = self.client.get(f"/api/tickets/status/{ticket_id}")
         self.assertEqual(status_response.status_code, 200)
         self.assertEqual(status_response.json()["status"], "Resolved")
+        self.search_historical_resolutions.return_value = [
+            {
+                "id": ticket_id,
+                "content": "Resolved VPN fix",
+                "metadata": {
+                    "issue_summary": "VPN connection failure",
+                    "category": "Network",
+                    "priority": "High",
+                    "final_resolution": "Reconnected VPN client.",
+                    "deskai_ticket_number": ticket["ticket_number"],
+                    "status": "Resolved",
+                },
+                "score": 0.82,
+            }
+        ]
 
         similar = self.client.get(
             "/api/tickets/similar",

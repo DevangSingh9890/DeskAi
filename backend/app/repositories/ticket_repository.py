@@ -1,5 +1,4 @@
 import logging
-import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -19,7 +18,6 @@ from app.database.models import (
 )
 from app.models.ticket import (
     AdminTicketDetail,
-    SimilarTicket,
     Ticket,
     TicketComment,
     TicketCreateRequest,
@@ -281,76 +279,6 @@ class TicketRepository:
             )
             session.flush()
             return self._to_comment(comment)
-
-    def search_similar(
-        self,
-        query: str,
-        *,
-        category: str | None = None,
-        priority: str | None = None,
-        limit: int = 5,
-    ) -> list[SimilarTicket]:
-        terms = set(re.findall(r"[a-z0-9]+", query.casefold()))
-        if not terms:
-            return []
-
-        with self._transaction() as session:
-            conditions = [
-                column.ilike(f"%{term}%")
-                for term in terms
-                for column in (
-                    TicketRecord.title,
-                    TicketRecord.description,
-                    TicketRecord.category,
-                    TicketRecord.subcategory,
-                    TicketRecord.resolution,
-                )
-            ]
-            statement = select(TicketRecord).where(or_(*conditions))
-            if priority:
-                statement = statement.where(TicketRecord.priority == priority)
-            records = session.scalars(statement).all()
-
-            ranked: list[tuple[int, TicketRecord]] = []
-            for record in records:
-                searchable_text = " ".join(
-                    (
-                        record.title,
-                        record.description,
-                        record.category,
-                        record.subcategory,
-                        record.resolution or "",
-                    )
-                ).casefold()
-                record_terms = set(re.findall(r"[a-z0-9]+", searchable_text))
-                score = len(terms & record_terms)
-                if category and record.category.casefold() == category.casefold():
-                    score += 3
-                if score:
-                    ranked.append((score, record))
-
-            ranked.sort(
-                key=lambda item: (item[0], item[1].created_at),
-                reverse=True,
-            )
-            return [
-                SimilarTicket(
-                    ticket_id=record.ticket_id,
-                    ticket_number=(
-                        record.ticket_number
-                        or (
-                            record.ticket_id
-                            if record.ticket_id.startswith(("INC-", "SR-", "HUM-"))
-                            else None
-                        )
-                    ),
-                    category=record.category,
-                    priority=record.priority,
-                    summary=record.title,
-                    resolution=record.resolution,
-                )
-                for _, record in ranked[:limit]
-            ]
 
     def create_approval(
         self,
