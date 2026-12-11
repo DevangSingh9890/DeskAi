@@ -29,7 +29,7 @@ from app.services.historical_resolution_service import (
 from app.services.servicenow_service import ServiceNowService
 
 logger = logging.getLogger(__name__)
-SIMILAR_TICKET_RELEVANCE_THRESHOLD = 0.70
+SIMILAR_TICKET_RELEVANCE_THRESHOLD = 0.60
 
 
 class TicketService:
@@ -309,6 +309,7 @@ class TicketService:
         query: str,
         *,
         category: str | None = None,
+        subcategory: str | None = None,
         priority: str | None = None,
         limit: int = 5,
     ) -> list[SimilarTicket]:
@@ -324,6 +325,9 @@ class TicketService:
                 query,
                 top_k=limit,
                 relevance_threshold=SIMILAR_TICKET_RELEVANCE_THRESHOLD,
+                category=category,
+                subcategory=subcategory,
+                priority=priority,
             )
         except HistoricalResolutionError as exc:
             logger.error("Similar historical incident search failed: %s", exc)
@@ -355,9 +359,36 @@ class TicketService:
                     ticket_id=ticket_id,
                     ticket_number=ticket_number,
                     category=metadata["category"],
+                    subcategory=metadata.get("subcategory"),
                     priority=metadata["priority"],
                     summary=metadata["issue_summary"],
                     resolution=resolution,
+                    score=(
+                        round(float(result.get("score") or 0.0), 4)
+                        if result.get("score") is not None
+                        else None
+                    ),
+                    confidence=(
+                        round(float(result.get("confidence") or 0.0), 4)
+                        if result.get("confidence") is not None
+                        else None
+                    ),
+                    confidence_label=str(
+                        result.get("confidence_label") or "Low"
+                    ),
+                    created_at=metadata.get("created_at"),
+                    resolution_date=metadata.get("resolution_date"),
+                    usage_count=int(metadata.get("usage_count") or 0),
+                    average_confidence=float(
+                        metadata.get("average_confidence") or 0.0
+                    ),
+                    last_retrieved_at=metadata.get("last_retrieved_at") or None,
+                    ranking_score=(
+                        round(float(result.get("ranking_score") or 0.0), 4)
+                        if result.get("ranking_score") is not None
+                        else None
+                    ),
+                    match_reasons=result.get("match_reasons") or [],
                 )
             )
         return similar_tickets

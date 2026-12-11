@@ -6,8 +6,8 @@ export interface HistoricalIncidentNotice {
 }
 
 interface SimilarTicketDetails extends SimilarTicket {
-  score?: number
-  similarity_score?: number
+  score?: number | null
+  similarity_score?: number | null
   resolved_at?: string | null
   resolution_date?: string | null
 }
@@ -60,9 +60,12 @@ export function HistoricalResolutionCard({
           resolution: notice.resolution,
           category: matchingTicket?.category ?? null,
           score: matchingTicket ? resolutionScore(matchingTicket) : undefined,
+          confidence: matchingTicket?.confidence,
+          confidenceLabel: matchingTicket?.confidence_label,
           resolvedAt: formatResolutionDate(
             matchingTicket?.resolved_at ?? matchingTicket?.resolution_date,
           ),
+          matchReasons: matchingTicket?.match_reasons ?? [],
         }
       })
     : (tickets ?? []).map((ticket) => ({
@@ -73,9 +76,12 @@ export function HistoricalResolutionCard({
         resolution: ticket.resolution ?? '',
         category: ticket.category,
         score: resolutionScore(ticket),
+        confidence: ticket.confidence,
+        confidenceLabel: ticket.confidence_label,
         resolvedAt: formatResolutionDate(
           ticket.resolved_at ?? ticket.resolution_date,
         ),
+        matchReasons: ticket.match_reasons ?? [],
       }))
 
   if (incidents.length === 0) return null
@@ -94,7 +100,7 @@ export function HistoricalResolutionCard({
         </span>
         <div>
           <p className="historical-resolution-card__eyebrow">DESKAI MEMORY</p>
-          <h3>Similar Historical Incident Found</h3>
+          <h3>Similar Historical Resolution Found</h3>
         </div>
         <span className="historical-resolution-card__badge">
           Historical Resolution
@@ -113,7 +119,10 @@ export function HistoricalResolutionCard({
               </span>
               {incident.score !== undefined && (
                 <span className="historical-resolution-item__score">
-                  {Math.round(incident.score * 100)}% similarity
+                  {Math.round((incident.confidence ?? incident.score ?? 0) * 100)}%
+                  {incident.confidenceLabel
+                    ? ` ${incident.confidenceLabel} confidence`
+                    : ' confidence'}
                 </span>
               )}
             </div>
@@ -129,6 +138,12 @@ export function HistoricalResolutionCard({
                   : 'Resolution details are not available.'}
               </p>
             </div>
+            {incident.matchReasons.length > 0 && (
+              <div className="historical-resolution-item__why">
+                <h4>Why it matched</h4>
+                <p>{incident.matchReasons.join(' · ')}</p>
+              </div>
+            )}
             <details className="historical-resolution-item__details">
               <summary>View Historical Resolution</summary>
               <dl>

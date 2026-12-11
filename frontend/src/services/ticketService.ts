@@ -63,10 +63,11 @@ export async function getTicketStatus(
 export async function searchSimilarTickets(
   query: string,
   category?: string,
+  subcategory?: string,
   priority?: string,
 ): Promise<SimilarTicket[]> {
   const { data } = await api.get<SimilarTicket[]>('/api/tickets/similar', {
-    params: { q: query, category, priority },
+    params: { q: query, category, subcategory, priority },
   })
   return data
 }

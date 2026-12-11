@@ -34,6 +34,7 @@ function AppRoutes() {
         <Route path="analytics" element={<></>} />
         <Route path="human-support" element={<></>} />
         <Route path="knowledge-base" element={<></>} />
+        <Route path="historical-resolutions" element={<></>} />
       </Route>
       <Route path="*" element={<LandingPage onNavigate={navigate} />} />
     </Routes>

@@ -42,3 +42,4 @@ class AgentChatResponse(BaseModel):
     ticket_recommendation: TicketRecommendation | None = None
     similar_tickets: list[SimilarTicket] = Field(default_factory=list)
     ticket_status: TicketStatusResponse | None = None
+    historical_resolutions: list[dict[str, Any]] = Field(default_factory=list)

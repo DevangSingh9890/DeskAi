@@ -72,6 +72,17 @@ export function AssistantResponseView({
         tickets={similarTickets}
         notices={historical?.incidents}
       />
+      {response?.ticket_recommendation?.action === 'find_similar_incidents' &&
+        similarTickets.length === 0 &&
+        (response.historical_resolutions?.length ?? 0) === 0 && (
+          <section className="historical-resolution-no-match" role="status">
+            <span aria-hidden="true">◇</span>
+            <div>
+              <strong>No sufficiently similar historical resolution found</strong>
+              <p>DeskAI did not find a confident match in historical incidents.</p>
+            </div>
+          </section>
+        )}
       {hasStructuredTroubleshooting ? (
         <section className="assistant-recommendation">
           <header className="assistant-recommendation__header">

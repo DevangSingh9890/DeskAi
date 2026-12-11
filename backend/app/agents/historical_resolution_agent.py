@@ -16,7 +16,25 @@ def historical_resolution_agent(state: ServiceDeskState) -> dict[str, Any]:
         return {"historical_resolutions": []}
 
     try:
-        resolutions = search_historical_resolutions(state["user_message"])
+        classification = state.get("classification", {})
+        resolutions = search_historical_resolutions(
+            state["user_message"],
+            category=(
+                classification.get("category")
+                if isinstance(classification.get("category"), str)
+                else None
+            ),
+            subcategory=(
+                classification.get("subcategory")
+                if isinstance(classification.get("subcategory"), str)
+                else None
+            ),
+            priority=(
+                classification.get("priority")
+                if isinstance(classification.get("priority"), str)
+                else None
+            ),
+        )
     except HistoricalResolutionError as exc:
         logger.warning("Historical resolution retrieval skipped: %s", exc)
         return {"historical_resolutions": []}

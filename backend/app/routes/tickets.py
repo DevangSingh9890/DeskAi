@@ -138,6 +138,7 @@ def approve_ticket(
 def search_similar_tickets(
     q: str = Query(min_length=1, max_length=4000),
     category: str | None = Query(default=None, max_length=100),
+    subcategory: str | None = Query(default=None, max_length=100),
     priority: str | None = Query(default=None, max_length=20),
     limit: int = Query(default=5, ge=1, le=50),
     service: TicketService = Depends(get_ticket_service),
@@ -146,6 +147,7 @@ def search_similar_tickets(
         return service.search_similar_tickets(
             q,
             category=category,
+            subcategory=subcategory,
             priority=priority,
             limit=limit,
         )

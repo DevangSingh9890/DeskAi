@@ -159,9 +159,20 @@ class SimilarTicket(BaseModel):
     ticket_id: str
     ticket_number: str | None = None
     category: str
+    subcategory: str | None = None
     priority: TicketPriority
     summary: str
     resolution: str | None = None
+    score: float | None = None
+    confidence: float | None = None
+    confidence_label: str | None = None
+    created_at: str | None = None
+    resolution_date: str | None = None
+    usage_count: int = 0
+    average_confidence: float = 0.0
+    last_retrieved_at: str | None = None
+    ranking_score: float | None = None
+    match_reasons: list[str] = Field(default_factory=list)
 
 
 class TicketRecommendation(BaseModel):

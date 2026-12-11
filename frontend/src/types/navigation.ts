@@ -8,3 +8,4 @@ export type AppRoute =
   | '/admin/analytics'
   | '/admin/human-support'
   | '/admin/knowledge-base'
+  | '/admin/historical-resolutions'

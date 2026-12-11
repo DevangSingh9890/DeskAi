@@ -109,4 +109,5 @@ export interface AgentChatResponse {
   ticket_recommendation?: TicketRecommendation | null
   similar_tickets?: SimilarTicket[] | null
   ticket_status?: TicketStatusInfo | null
+  historical_resolutions?: Array<Record<string, unknown>> | null
 }

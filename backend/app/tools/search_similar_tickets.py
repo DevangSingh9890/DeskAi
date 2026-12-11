@@ -7,6 +7,7 @@ from app.services.ticket_service import ticket_service
 def search_similar_tickets_tool(
     query: str,
     category: str | None = None,
+    subcategory: str | None = None,
     priority: str | None = None,
     limit: int = 5,
 ) -> list[dict[str, object]]:
@@ -14,6 +15,7 @@ def search_similar_tickets_tool(
     results = ticket_service.search_similar_tickets(
         query,
         category=category,
+        subcategory=subcategory,
         priority=priority,
         limit=limit,
     )

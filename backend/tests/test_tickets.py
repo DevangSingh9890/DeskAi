@@ -336,7 +336,10 @@ class TicketServiceTests(unittest.TestCase):
         self.search_historical_resolutions.assert_called_once_with(
             "VPN connection failure",
             top_k=5,
-            relevance_threshold=0.70,
+            relevance_threshold=0.60,
+            category="Network",
+            subcategory=None,
+            priority=None,
         )
 
         restarted_service = TicketService(TicketRepository(self.session_factory))

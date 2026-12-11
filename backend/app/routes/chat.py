@@ -48,9 +48,20 @@ router = APIRouter()
 NO_KNOWLEDGE_RESPONSE = "I could not find this information in the knowledge base."
 
 
-def _search_historical_resolutions(message: str) -> list[dict[str, Any]]:
+def _search_historical_resolutions(
+    message: str,
+    *,
+    category: str | None = None,
+    subcategory: str | None = None,
+    priority: str | None = None,
+) -> list[dict[str, Any]]:
     try:
-        return search_historical_resolutions(message)
+        return search_historical_resolutions(
+            message,
+            category=category,
+            subcategory=subcategory,
+            priority=priority,
+        )
     except HistoricalResolutionError as exc:
         logger.warning("Historical resolution search skipped: %s", exc)
         return []
@@ -145,7 +156,12 @@ def chat(request: ChatRequest) -> ChatResponse:
             detail="The knowledge base is unavailable.",
         ) from exc
 
-    historical_resolutions = _search_historical_resolutions(request.message)
+    historical_resolutions = _search_historical_resolutions(
+        request.message,
+        category=classification.category,
+        subcategory=classification.subcategory,
+        priority=classification.priority,
+    )
     historical_notice = format_historical_resolution_notice(
         historical_resolutions
     )
@@ -194,7 +210,25 @@ def chat(request: ChatRequest) -> ChatResponse:
 def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
     if request.refinement_context is not None:
         refinement = request.refinement_context
-        historical_resolutions = _search_historical_resolutions(request.message)
+        refinement_classification = refinement.classification
+        historical_resolutions = _search_historical_resolutions(
+            request.message,
+            category=(
+                refinement_classification.get("category")
+                if isinstance(refinement_classification.get("category"), str)
+                else None
+            ),
+            subcategory=(
+                refinement_classification.get("subcategory")
+                if isinstance(refinement_classification.get("subcategory"), str)
+                else None
+            ),
+            priority=(
+                refinement_classification.get("priority")
+                if isinstance(refinement_classification.get("priority"), str)
+                else None
+            ),
+        )
         if historical_resolutions:
             refinement = refinement.model_copy(
                 update={"historical_resolutions": historical_resolutions}
@@ -240,6 +274,7 @@ def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
             ticket_recommendation=refinement.ticket_recommendation,
             similar_tickets=refinement.similar_tickets,
             ticket_status=refinement.ticket_status,
+            historical_resolutions=historical_resolutions,
         )
 
     try:
@@ -288,6 +323,7 @@ def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
         ticket_recommendation=state.get("ticket_recommendation"),
         similar_tickets=state.get("similar_tickets", []),
         ticket_status=state.get("ticket_status"),
+        historical_resolutions=state.get("historical_resolutions", []),
     )
 
 

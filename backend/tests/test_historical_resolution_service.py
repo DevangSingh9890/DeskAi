@@ -11,8 +11,10 @@ from app.database.models import HumanChatMessageRecord, HumanConversationRecord
 from app.models.ticket import Ticket
 from app.services.historical_resolution_service import (
     HistoricalResolutionError,
+    _extract_fallback_resolution,
     _load_conversation_data,
     index_resolved_ticket,
+    reindex_historical_resolutions,
     search_historical_resolutions,
 )
 
@@ -129,6 +131,62 @@ class HistoricalResolutionServiceTests(unittest.TestCase):
                 "not found after indexing",
             ):
                 index_resolved_ticket(self.ticket)
+
+    def test_resolution_extractor_uses_actions_and_confirms_outcome(self) -> None:
+        transcript = [
+            ("user", "Outlook is not receiving emails."),
+            ("assistant", "Try reconnecting Outlook."),
+            ("user", "Still not working."),
+            ("agent", "Mailbox authentication had expired."),
+            ("agent", "I rebuilt the Outlook profile and refreshed authentication."),
+            ("user", "Issue fixed."),
+            ("agent", "ok thank youuu"),
+        ]
+        root_cause, final_resolution, outcome = _extract_fallback_resolution(
+            self.ticket.model_copy(update={"resolution": None}),
+            transcript,
+            [],
+            [message for role, message in transcript if role == "agent"],
+        )
+
+        self.assertIn("expired", root_cause.lower())
+        self.assertIn("rebuilt", final_resolution.lower())
+        self.assertNotIn("thank", final_resolution.lower())
+        self.assertEqual(outcome, "Issue resolved successfully.")
+
+    def test_legacy_reindex_infers_subcategory_and_rebuilds_embedding(self) -> None:
+        collection = Mock()
+        collection.get.return_value = {
+            "ids": ["INC-00011"],
+            "documents": [
+                "Issue Summary: Corporate email not sending or receiving in Outlook"
+            ],
+            "metadatas": [
+                {
+                    "category": "Email",
+                    "status": "Closed",
+                    "issue_summary": "Corporate Outlook email issue",
+                }
+            ],
+        }
+        embeddings = Mock()
+        embeddings.embed_documents.return_value = [[0.1] * 384]
+        with (
+            patch(
+                "app.services.historical_resolution_service._get_collection",
+                return_value=collection,
+            ),
+            patch(
+                "app.services.historical_resolution_service.EmbeddingService"
+            ) as embedding_service,
+        ):
+            embedding_service.return_value.get_model.return_value = embeddings
+            result = reindex_historical_resolutions()
+
+        upsert = collection.upsert.call_args.kwargs
+        self.assertEqual(upsert["metadatas"][0]["subcategory"], "Outlook")
+        self.assertIn("Subcategory: Outlook", upsert["documents"][0])
+        self.assertEqual(result["rebuilt"], 1)
 
     def test_open_ticket_is_not_indexed(self) -> None:
         self.ticket.status = "Open"

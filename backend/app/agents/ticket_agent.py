@@ -212,6 +212,7 @@ def ticket_agent(state: ServiceDeskState) -> dict[str, Any]:
             {
                 "query": user_message,
                 "category": classification.get("category"),
+                "subcategory": classification.get("subcategory"),
                 "priority": classification.get("priority"),
                 "limit": 5,
             }

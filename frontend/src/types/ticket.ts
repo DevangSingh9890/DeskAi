@@ -135,9 +135,20 @@ export interface SimilarTicket {
   ticket_id: string
   ticket_number: string | null
   category: string
+  subcategory?: string | null
   priority: TicketPriority
   summary: string
   resolution: string | null
+  score?: number | null
+  confidence?: number | null
+  confidence_label?: string | null
+  created_at?: string | null
+  resolution_date?: string | null
+  usage_count?: number
+  average_confidence?: number
+  last_retrieved_at?: string | null
+  ranking_score?: number | null
+  match_reasons?: string[]
 }
 
 export interface TicketStatusInfo {

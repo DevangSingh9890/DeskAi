@@ -6,9 +6,10 @@ import { HumanSupportQueue } from '../components/HumanSupportQueue'
 import { getPerformanceStatus } from '../services/api'
 import type { PerformanceStatus } from '../services/api'
 import { KnowledgeBasePage } from './KnowledgeBasePage'
+import { HistoricalResolutionsPage } from './HistoricalResolutionsPage'
 import { TicketsDashboard } from './TicketsDashboard'
 
-type AdminModule = 'tickets' | 'analytics' | 'human-support' | 'knowledge-base'
+type AdminModule = 'tickets' | 'analytics' | 'human-support' | 'knowledge-base' | 'historical-resolutions'
 
 const adminModules: Array<{
   id: AdminModule
@@ -39,6 +40,12 @@ const adminModules: Array<{
     label: 'Knowledge Base',
     icon: '▧',
     path: '/admin/knowledge-base',
+  },
+  {
+    id: 'historical-resolutions',
+    label: 'Historical Resolutions',
+    icon: '◎',
+    path: '/admin/historical-resolutions',
   },
 ]
 
@@ -152,20 +159,28 @@ export function AdminWorkspace() {
         <main
           className={`ticket-page-shell admin-workspace-main${activeModule === 'human-support' ? ' admin-workspace-main--human' : ''}`}
         >
-          <TicketsDashboard
-            refreshKey={0}
-            isActive={activeModule === 'tickets'}
-          />
-          <AnalyticsDashboard
-            refreshKey={0}
-            isActive={activeModule === 'analytics'}
-            hasVisited={hasVisitedAnalytics}
-          />
-          <HumanSupportQueue isActive={activeModule === 'human-support'} />
-          <KnowledgeBasePage
-            performanceStatus={performanceStatus}
-            isActive={activeModule === 'knowledge-base'}
-          />
+          {activeModule === 'tickets' && (
+            <TicketsDashboard refreshKey={0} isActive />
+          )}
+          {activeModule === 'analytics' && (
+            <AnalyticsDashboard
+              refreshKey={0}
+              isActive
+              hasVisited={hasVisitedAnalytics}
+            />
+          )}
+          {activeModule === 'human-support' && (
+            <HumanSupportQueue isActive />
+          )}
+          {activeModule === 'knowledge-base' && (
+            <KnowledgeBasePage
+              performanceStatus={performanceStatus}
+              isActive
+            />
+          )}
+          {activeModule === 'historical-resolutions' && (
+            <HistoricalResolutionsPage isActive />
+          )}
         </main>
         <div hidden>
           <Outlet />
