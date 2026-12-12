@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   getHandoffErrorMessage,
-  getHumanConversation,
   sendHumanMessage,
 } from '../services/handoffService'
-import type { HumanConversation, HumanChatMessage } from '../types/handoff'
+import { useHumanConversationRealtime } from '../hooks/useHumanConversationRealtime'
 import { formatServiceRequestId } from '../utils/handoff'
 
 interface HumanChatWidgetProps {
@@ -21,59 +20,26 @@ export function HumanChatWidget({
   initiallyMinimized = false,
   onClosed,
 }: HumanChatWidgetProps) {
-  const [conversation, setConversation] = useState<HumanConversation | null>(null)
-  const [messages, setMessages] = useState<HumanChatMessage[]>([])
+  const { detail, setDetail, error, setError } =
+    useHumanConversationRealtime(conversationId, 'user')
+  const conversation = detail?.conversation ?? null
+  const messages = detail?.messages ?? []
   const [draft, setDraft] = useState('')
   const [minimized, setMinimized] = useState(
     embedded ? false : initiallyMinimized,
   )
-  const [error, setError] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const shouldAutoScrollRef = useRef(true)
 
   useEffect(() => {
-    let active = true
-    let terminal = false
-    let timeoutId: number | undefined
-
-    async function poll() {
-      try {
-        const detail = await getHumanConversation(conversationId)
-        if (!active) return
-        if (
-          detail.conversation.status === 'Resolved' ||
-          detail.conversation.status === 'Closed'
-        ) {
-          terminal = true
-          onClosed(conversationId)
-          return
-        }
-        setConversation(detail.conversation)
-        setMessages((currentMessages) => {
-          const unchanged =
-            currentMessages.length === detail.messages.length &&
-            currentMessages.every(
-              (message, index) => message.id === detail.messages[index]?.id,
-            )
-          return unchanged ? currentMessages : detail.messages
-        })
-        setError(null)
-      } catch (pollError: unknown) {
-        if (active) setError(getHandoffErrorMessage(pollError))
-      } finally {
-        if (active && !terminal) {
-          timeoutId = window.setTimeout(() => void poll(), 2000)
-        }
-      }
+    if (
+      conversation?.status === 'Resolved' ||
+      conversation?.status === 'Closed'
+    ) {
+      onClosed(conversationId)
     }
-
-    void poll()
-    return () => {
-      active = false
-      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
-    }
-  }, [conversationId, onClosed])
+  }, [conversation?.status, conversationId, onClosed])
 
   useEffect(() => {
     shouldAutoScrollRef.current = true
@@ -118,11 +84,15 @@ export function HumanChatWidget({
     setIsSending(true)
     setError(null)
     try {
-      await sendHumanMessage(conversationId, 'user', message)
+      const sentMessage = await sendHumanMessage(conversationId, 'user', message)
       setDraft('')
-      const detail = await getHumanConversation(conversationId)
-      setMessages(detail.messages)
-      setConversation(detail.conversation)
+      setDetail((current) =>
+        current?.messages.some((item) => item.id === sentMessage.id)
+          ? current
+          : current
+            ? { ...current, messages: [...current.messages, sentMessage] }
+            : current,
+      )
     } catch (sendError: unknown) {
       setError(getHandoffErrorMessage(sendError))
     } finally {

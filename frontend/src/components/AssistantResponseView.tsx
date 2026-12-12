@@ -1,5 +1,7 @@
 import type { AgentChatResponse } from '../types/chat'
+import type { KnowledgeCitation } from '../types/chat'
 import type { SimilarTicket } from '../types/ticket'
+import { api } from '../services/api'
 import {
   HistoricalResolutionCard,
   type HistoricalIncidentNotice,
@@ -63,6 +65,57 @@ export function AssistantResponseView({
   const similarTickets: SimilarTicket[] = response?.similar_tickets ?? []
   const troubleshooting = response?.troubleshooting
   const sources = response?.knowledge_sources?.filter((source) => source.trim()) ?? []
+  const citations: KnowledgeCitation[] = (
+    response?.knowledge_citations?.filter(
+      (citation) => citation.document_id && citation.filename,
+    ) ?? []
+  )
+  if (!citations.length) {
+    const derived = new Map<string, KnowledgeCitation>()
+    response?.knowledge_results?.forEach((result) => {
+      const documentId = result.metadata?.document_id
+      const filename = result.metadata?.filename
+      if (documentId && filename && !derived.has(documentId)) {
+        derived.set(documentId, {
+          document_id: documentId,
+          filename,
+          page: result.metadata?.page,
+        })
+      }
+    })
+    citations.push(...derived.values())
+  }
+
+  async function openCitation(citation: KnowledgeCitation) {
+    try {
+      const baseUrl = api.defaults.baseURL ?? window.location.origin
+      const documentUrl =
+        `${baseUrl.replace(/\/$/, '')}/api/documents/` +
+        `${encodeURIComponent(citation.document_id)}/file`
+      const { data } = await api.get<Blob>(documentUrl, {
+        responseType: 'blob',
+      })
+      const objectUrl = URL.createObjectURL(data)
+      const pageFragment =
+        typeof citation.page === 'number' ||
+        (typeof citation.page === 'string' && /^\d+$/.test(citation.page))
+          ? `#page=${citation.page}`
+          : ''
+      const opened = window.open(
+        `${objectUrl}${pageFragment}`,
+        '_blank',
+        'noopener,noreferrer',
+      )
+      if (!opened) {
+        URL.revokeObjectURL(objectUrl)
+        window.alert('Please allow pop-ups to open this document.')
+      } else {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+      }
+    } catch {
+      window.alert('This document is no longer available.')
+    }
+  }
   const hasStructuredTroubleshooting = hasTroubleshooting(response)
   const recommendationText = historical?.recommendation ?? content
 
@@ -139,11 +192,26 @@ export function AssistantResponseView({
         <section className="assistant-references" aria-label="Response references">
           <h4>References</h4>
           <div className="assistant-references__items">
-            {sources.map((source) => (
-              <span className="assistant-reference-chip" key={source}>
-                {source}
-              </span>
-            ))}
+            {sources.map((source) => {
+              const citation = citations.find((item) => item.filename === source)
+              return citation ? (
+                <button
+                  type="button"
+                  className="assistant-reference-chip assistant-reference-chip--link"
+                  key={source}
+                  onClick={() => void openCitation(citation)}
+                  title={citation.page ? `Open ${source} at page ${citation.page}` : `Open ${source}`}
+                >
+                  <span aria-hidden="true">📄</span>
+                  <span>{source}</span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+              ) : (
+                <span className="assistant-reference-chip" key={source}>
+                  {source}
+                </span>
+              )
+            })}
             {historical?.incidents.length ? (
               <span className="assistant-reference-chip assistant-reference-chip--historical">
                 Historical Resolution

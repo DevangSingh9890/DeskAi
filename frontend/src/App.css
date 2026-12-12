@@ -2801,6 +2801,29 @@ button {
   font-size: 8px;
 }
 
+.assistant-reference-chip--link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #ddd8ff;
+  color: #5a4ccc;
+  background: #f8f7ff;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, transform .15s ease;
+}
+
+.assistant-reference-chip--link:hover {
+  border-color: #bdb4f4;
+  background: #f1efff;
+  transform: translateY(-1px);
+}
+
+.assistant-reference-chip--link:focus-visible {
+  outline: 3px solid rgba(90,76,204,.22);
+  outline-offset: 2px;
+}
+
 .assistant-reference-chip--historical {
   border-color: #e0dafb;
   color: #6658ae;

@@ -33,6 +33,9 @@ export interface HumanChatMessage {
 export interface HumanConversationDetail {
   conversation: HumanConversation
   messages: HumanChatMessage[]
+  ticket_number?: string | null
+  servicenow_incident_number?: string | null
+  resolved_at?: string | null
 }
 
 export interface HandoffTranscriptMessage {
@@ -48,4 +51,13 @@ export interface CreateHandoffRequest {
   ticket_id: string | null
   priority: string
   category: string
+}
+
+export interface HandoffTicketSummary {
+  issue_summary: string
+  category_and_priority: string
+  troubleshooting_attempted: string[]
+  human_agent_actions: string[]
+  current_status: string
+  recommended_next_action: string
 }

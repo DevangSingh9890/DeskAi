@@ -23,6 +23,7 @@ class AgentRefinementContext(BaseModel):
     troubleshooting: dict[str, Any] = Field(default_factory=dict)
     knowledge_sources: list[str] = Field(default_factory=list)
     knowledge_results: list[dict[str, Any]] = Field(default_factory=list)
+    knowledge_citations: list[dict[str, Any]] = Field(default_factory=list)
     historical_resolutions: list[dict[str, Any]] = Field(default_factory=list)
     ticket_recommendation: TicketRecommendation | None = None
     similar_tickets: list[SimilarTicket] = Field(default_factory=list)
@@ -37,6 +38,7 @@ class AgentChatResponse(BaseModel):
     classification: dict[str, Any]
     knowledge_sources: list[str]
     knowledge_results: list[dict[str, Any]] = Field(default_factory=list)
+    knowledge_citations: list[dict[str, Any]] = Field(default_factory=list)
     troubleshooting: dict[str, Any]
     response: str
     ticket_recommendation: TicketRecommendation | None = None

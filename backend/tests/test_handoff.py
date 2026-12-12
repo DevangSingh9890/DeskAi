@@ -181,6 +181,97 @@ class HumanHandoffRouteTests(unittest.TestCase):
             409,
         )
 
+    def test_closed_conversation_history_is_readable_and_includes_resolution_time(self) -> None:
+        created = self.client.post(
+            "/api/handoff/request",
+            json=self.create_request(),
+        ).json()
+        conversation_id = created["conversation_id"]
+        self.client.post(f"/api/handoff/{conversation_id}/accept")
+        self.client.post(f"/api/handoff/{conversation_id}/resolve")
+
+        response = self.client.get(
+            "/api/handoff/history",
+            params=[("conversation_ids", conversation_id)],
+        )
+
+        self.assertEqual(response.status_code, 200)
+        history = response.json()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["conversation"]["status"], "Closed")
+        self.assertIsNotNone(history[0]["resolved_at"])
+        self.assertIn(
+            "This human support conversation was resolved and closed.",
+            [message["message"] for message in history[0]["messages"]],
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/handoff/{conversation_id}/messages",
+                json={"sender_type": "user", "message": "Can I continue?"},
+            ).status_code,
+            409,
+        )
+
+    def test_websocket_publishes_messages_to_connected_user_and_agent(self) -> None:
+        created = self.client.post(
+            "/api/handoff/request",
+            json=self.create_request(),
+        ).json()
+        conversation_id = created["conversation_id"]
+        self.client.post(f"/api/handoff/{conversation_id}/accept")
+
+        with self.client.websocket_connect(
+            f"/api/handoff/{conversation_id}/ws?participant=user"
+        ) as websocket:
+            with self.client.websocket_connect(
+                f"/api/handoff/{conversation_id}/ws?participant=agent"
+            ) as agent_websocket:
+                user_response = self.client.post(
+                    f"/api/handoff/{conversation_id}/messages",
+                    json={"sender_type": "user", "message": "VPN still fails."},
+                )
+                self.assertEqual(user_response.status_code, 201)
+                user_message_event = websocket.receive_json()
+                agent_message_event = agent_websocket.receive_json()
+
+                agent_response = self.client.post(
+                    f"/api/handoff/{conversation_id}/messages",
+                    json={
+                        "sender_type": "agent",
+                        "message": "I have refreshed the VPN profile.",
+                    },
+                )
+                self.assertEqual(agent_response.status_code, 201)
+                reply_events = [websocket.receive_json(), websocket.receive_json()]
+                resolved = self.client.post(
+                    f"/api/handoff/{conversation_id}/resolve"
+                )
+                self.assertEqual(resolved.status_code, 200)
+                closed_event = websocket.receive_json()
+
+        self.assertEqual(agent_message_event["type"], "message.created")
+        self.assertEqual(
+            agent_message_event["message"]["message"], "VPN still fails."
+        )
+        self.assertEqual(user_message_event["message"]["sender_type"], "user")
+        reply_event = next(
+            event for event in reply_events if event["type"] == "message.created"
+        )
+        self.assertEqual(reply_event["type"], "message.created")
+        self.assertEqual(
+            reply_event["message"]["message"],
+            "I have refreshed the VPN profile.",
+        )
+        self.assertEqual(reply_event["message"]["sender_type"], "agent")
+        self.assertEqual(closed_event["type"], "conversation.closed")
+        self.assertEqual(
+            closed_event["message"]["message"],
+            "This human support conversation was resolved and closed.",
+        )
+        self.assertEqual(
+            closed_event["conversation"]["status"], "Closed"
+        )
+
     def test_handoff_transcript_messages_and_resolution_sync_to_linked_incident(self) -> None:
         self.create_linked_ticket()
         with (
@@ -284,6 +375,14 @@ class HumanHandoffRouteTests(unittest.TestCase):
                     for call in service.update_incident.call_args_list
                 )
             )
+            history = self.client.get(
+                "/api/handoff/history",
+                params=[("conversation_ids", conversation_id)],
+            ).json()[0]
+            self.assertEqual(history["ticket_number"], "INC-00042")
+            self.assertEqual(
+                history["servicenow_incident_number"], "INC0010042"
+            )
 
     def test_index_failure_does_not_block_resolution_or_show_success_event(self) -> None:
         self.create_linked_ticket()
@@ -345,6 +444,33 @@ class HumanHandoffRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["status"], "Pending")
+
+    def test_generate_ticket_summary_returns_structured_grounded_response(self) -> None:
+        created = self.client.post(
+            "/api/handoff/request",
+            json=self.create_request(),
+        ).json()
+        conversation_id = created["conversation_id"]
+
+        groq_summary = (
+            '{"issue_summary":"VPN login fails","category_and_priority":'
+            '"Network / High","troubleshooting_attempted":["Credential check"],'
+            '"human_agent_actions":[],"current_status":"Pending investigation",'
+            '"recommended_next_action":"Review VPN authentication logs"}'
+        )
+        with patch(
+            "app.routes.handoff.generate_json_response",
+            return_value=groq_summary,
+        ):
+            response = self.client.post(
+                f"/api/handoff/{conversation_id}/summary"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        summary = response.json()
+        self.assertEqual(summary["issue_summary"], "VPN login fails")
+        self.assertEqual(summary["troubleshooting_attempted"], ["Credential check"])
+        self.assertEqual(summary["human_agent_actions"], [])
 
     def test_accept_uses_default_support_engineer_without_body(self) -> None:
         created = self.client.post(

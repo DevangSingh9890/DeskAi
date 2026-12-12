@@ -72,3 +72,15 @@ class HandoffQueueItem(BaseModel):
 class HandoffConversationDetail(BaseModel):
     conversation: HandoffConversationResponse
     messages: list[HandoffMessageResponse]
+    ticket_number: str | None = None
+    servicenow_incident_number: str | None = None
+    resolved_at: datetime | None = None
+
+
+class HandoffTicketSummary(BaseModel):
+    issue_summary: str
+    category_and_priority: str
+    troubleshooting_attempted: list[str]
+    human_agent_actions: list[str]
+    current_status: str
+    recommended_next_action: str

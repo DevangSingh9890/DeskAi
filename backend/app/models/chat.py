@@ -12,3 +12,5 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     response: str
     classification: IncidentClassification
+    knowledge_sources: list[str] = Field(default_factory=list)
+    knowledge_citations: list[dict[str, object]] = Field(default_factory=list)

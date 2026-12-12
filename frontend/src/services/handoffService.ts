@@ -11,9 +11,12 @@ import type {
   HumanConversation,
   HumanConversationDetail,
   HumanConversationSummary,
+  HandoffTicketSummary,
 } from '../types/handoff'
 
 const conversationsCacheKey = 'admin:human-conversations'
+const supportHistoryStorageKey = 'deskai-human-support-history'
+export const supportHistoryUpdatedEvent = 'deskai-human-support-history-updated'
 
 export function getCachedHumanConversations(): HumanConversationSummary[] | undefined {
   return getCachedData<HumanConversationSummary[]>(conversationsCacheKey)
@@ -77,6 +80,62 @@ export function getHumanConversation(
   )
 }
 
+export async function getHumanConversationHistory(
+  conversationIds: string[],
+): Promise<HumanConversationDetail[]> {
+  if (!conversationIds.length) return []
+  const params = new URLSearchParams()
+  conversationIds.forEach((id) => params.append('conversation_ids', id))
+  const { data } = await api.get<HumanConversationDetail[]>(
+    `/api/handoff/history?${params.toString()}`,
+  )
+  return data
+}
+
+export function getRememberedHumanConversationIds(): string[] {
+  const value = window.localStorage.getItem(supportHistoryStorageKey)
+  if (!value) return []
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (!Array.isArray(parsed)) {
+      console.warn('Ignoring invalid saved human support history.')
+      return []
+    }
+    return [...new Set(parsed.filter(
+      (id): id is string =>
+        typeof id === 'string' && /^HUM-[A-F0-9]{8}$/.test(id),
+    ))]
+  } catch (error: unknown) {
+    console.warn('Could not read saved human support history.', error)
+    return []
+  }
+}
+
+export function rememberHumanConversation(conversationId: string): void {
+  const ids = getRememberedHumanConversationIds()
+  if (!ids.includes(conversationId)) {
+    window.localStorage.setItem(
+      supportHistoryStorageKey,
+      JSON.stringify([...ids, conversationId]),
+    )
+  }
+  window.dispatchEvent(new Event(supportHistoryUpdatedEvent))
+}
+
+export function getHumanConversationWebSocketUrl(
+  conversationId: string,
+  participant: 'user' | 'agent',
+): string {
+  const url = new URL(
+    api.defaults.baseURL ?? window.location.origin,
+    window.location.origin,
+  )
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.pathname = `/api/handoff/${encodeURIComponent(conversationId)}/ws`
+  url.search = new URLSearchParams({ participant }).toString()
+  return url.toString()
+}
+
 export async function sendHumanMessage(
   conversationId: string,
   senderType: 'user' | 'agent',
@@ -99,6 +158,15 @@ export async function resolveHumanConversation(
   )
   invalidateCachedData(conversationsCacheKey)
   invalidateCachedData(`admin:human-conversation:${conversationId}`)
+  return data
+}
+
+export async function generateHumanSupportSummary(
+  conversationId: string,
+): Promise<HandoffTicketSummary> {
+  const { data } = await api.post<HandoffTicketSummary>(
+    `/api/handoff/${encodeURIComponent(conversationId)}/summary`,
+  )
   return data
 }
 

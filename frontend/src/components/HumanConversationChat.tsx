@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import {
   acceptHumanConversation,
+  generateHumanSupportSummary,
   getCachedHumanConversation,
   getHandoffErrorMessage,
-  getHumanConversation,
   resolveHumanConversation,
   sendHumanMessage,
 } from '../services/handoffService'
-import type { HumanChatMessage, HumanConversationDetail } from '../types/handoff'
+import { useHumanConversationRealtime } from '../hooks/useHumanConversationRealtime'
+import type { HandoffTicketSummary, HumanChatMessage } from '../types/handoff'
 
 interface HumanConversationChatProps {
   conversationId: string | null
@@ -52,67 +53,25 @@ export function HumanConversationChat({
   onMobileBack,
   isActive,
 }: HumanConversationChatProps) {
-  const [detail, setDetail] = useState<HumanConversationDetail | null>(null)
+  const { detail, setDetail, error, setError } =
+    useHumanConversationRealtime(conversationId, 'agent', isActive)
   const [draft, setDraft] = useState('')
-  const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [summaryLoadingId, setSummaryLoadingId] = useState<string | null>(null)
+  const [summaries, setSummaries] = useState<
+    Record<string, HandoffTicketSummary>
+  >({})
+  const [summaryErrors, setSummaryErrors] = useState<Record<string, string>>({})
   const historyRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const shouldAutoScroll = useRef(true)
-  const pendingMessages = useRef(new Map<string, HumanChatMessage[]>())
 
   useEffect(() => {
-    if (!conversationId) {
-      return
+    if (conversationId && detail) {
+      onMessagesLoaded(conversationId, detail.messages)
     }
-    const id = conversationId
-    let active = true
-    let timeoutId: number | undefined
-    let firstPoll = true
-    async function poll() {
-      try {
-        const result = await getHumanConversation(id, !firstPoll)
-        firstPoll = false
-        if (active) {
-          const pending = pendingMessages.current.get(id) ?? []
-          const serverMessageIds = new Set(result.messages.map((message) => message.id))
-          const unsynced = pending.filter((message) => !serverMessageIds.has(message.id))
-          pendingMessages.current.set(id, unsynced)
-          const messages = [...result.messages, ...unsynced].sort(
-            (left, right) =>
-              Date.parse(left.created_at) - Date.parse(right.created_at) ||
-              left.id - right.id,
-          )
-          setDetail((current) => {
-            const unchanged =
-              current?.conversation.conversation_id === id &&
-              current.conversation.updated_at === result.conversation.updated_at &&
-              current.messages.length === messages.length &&
-              current.messages.every(
-                (message, index) =>
-                  message.id === messages[index]?.id &&
-                  message.message === messages[index]?.message,
-              )
-            return unchanged ? current : { ...result, messages }
-          })
-          onMessagesLoaded(id, messages)
-          setError(null)
-        }
-      } catch (pollError: unknown) {
-        if (active) setError(getHandoffErrorMessage(pollError))
-      } finally {
-        if (active && isActive) {
-          timeoutId = window.setTimeout(() => void poll(), 2000)
-        }
-      }
-    }
-    void poll()
-    return () => {
-      active = false
-      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
-    }
-  }, [conversationId, isActive, onMessagesLoaded])
+  }, [conversationId, detail, onMessagesLoaded])
 
   useEffect(() => {
     shouldAutoScroll.current = true
@@ -153,9 +112,11 @@ export function HumanConversationChat({
     setBusy(true)
     setError(null)
     try {
-      await acceptHumanConversation(activeConversationId, 'Support Engineer')
+      const updated = await acceptHumanConversation(activeConversationId, 'Support Engineer')
       onUpdated()
-      setDetail(await getHumanConversation(activeConversationId))
+      setDetail((current) =>
+        current ? { ...current, conversation: updated } : current,
+      )
     } catch (acceptError: unknown) {
       setError(getHandoffErrorMessage(acceptError))
     } finally {
@@ -167,13 +128,43 @@ export function HumanConversationChat({
     setBusy(true)
     setError(null)
     try {
-      await resolveHumanConversation(activeConversationId)
+      const updated = await resolveHumanConversation(activeConversationId)
       onUpdated()
-      setDetail(await getHumanConversation(activeConversationId))
+      setDetail((current) =>
+        current ? { ...current, conversation: updated } : current,
+      )
     } catch (resolveError: unknown) {
       setError(getHandoffErrorMessage(resolveError))
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function handleGenerateSummary() {
+    if (summaryLoadingId === activeConversationId) return
+    setSummaryLoadingId(activeConversationId)
+    setSummaryErrors((current) => {
+      const next = { ...current }
+      delete next[activeConversationId]
+      return next
+    })
+    try {
+      const summary = await generateHumanSupportSummary(activeConversationId)
+      setSummaries((current) => ({
+        ...current,
+        [activeConversationId]: summary,
+      }))
+      setDetailsOpen(true)
+    } catch (summaryError: unknown) {
+      setSummaryErrors((current) => ({
+        ...current,
+        [activeConversationId]: getHandoffErrorMessage(summaryError),
+      }))
+      setDetailsOpen(true)
+    } finally {
+      setSummaryLoadingId((current) =>
+        current === activeConversationId ? null : current,
+      )
     }
   }
 
@@ -185,8 +176,6 @@ export function HumanConversationChat({
     setError(null)
     try {
       const sentMessage = await sendHumanMessage(activeConversationId, 'agent', message)
-      const pending = pendingMessages.current.get(activeConversationId) ?? []
-      pendingMessages.current.set(activeConversationId, [...pending, sentMessage])
       setDetail((current) => {
         if (!current || current.conversation.conversation_id !== activeConversationId) {
           return current
@@ -224,6 +213,10 @@ export function HumanConversationChat({
   }
 
   const conversation = currentDetail?.conversation
+  const activeSummary = conversationId ? summaries[conversationId] : undefined
+  const activeSummaryError = conversationId
+    ? summaryErrors[conversationId]
+    : undefined
   const ticketData = conversation ? contextValue(conversation.context, 'ticket_data') : null
   const classification = conversation ? contextValue(conversation.context, 'classification') : null
   const knowledgeSources = conversation ? contextValue(conversation.context, 'knowledge_sources') : null
@@ -295,6 +288,17 @@ export function HumanConversationChat({
             </p>
           </div>
           <div className="human-conversation-chat__actions">
+            <button
+              type="button"
+              className="human-summary-button"
+              disabled={summaryLoadingId === conversationId}
+              onClick={() => void handleGenerateSummary()}
+            >
+              <span aria-hidden="true">✨</span>{' '}
+              {summaryLoadingId === conversationId
+                ? 'Generating summary...'
+                : 'Generate Summary'}
+            </button>
             {conversation?.status === 'Pending' || conversation?.status === 'Waiting' ? (
               <button type="button" disabled={busy} onClick={() => void handleAccept()}>
                 {busy ? 'Accepting…' : 'Accept'}
@@ -453,6 +457,65 @@ export function HumanConversationChat({
           <button type="button" aria-label="Close details" onClick={() => setDetailsOpen(false)}>×</button>
         </header>
         <div className="human-details-drawer__body">
+          <section className="human-details-card human-summary-card">
+            <h5><span aria-hidden="true">✨</span> AI Ticket Summary</h5>
+            {summaryLoadingId === conversationId ? (
+              <p className="human-summary-loading" role="status">
+                Generating ticket summary...
+              </p>
+            ) : activeSummaryError ? (
+              <p className="human-summary-error" role="alert">
+                Unable to generate summary. Please try again.
+              </p>
+            ) : activeSummary ? (
+              <div className="human-summary-content">
+                <div>
+                  <strong>Issue Summary</strong>
+                  <p>{activeSummary.issue_summary}</p>
+                </div>
+                <div>
+                  <strong>Category and Priority</strong>
+                  <p>{activeSummary.category_and_priority}</p>
+                </div>
+                <div>
+                  <strong>Troubleshooting Attempted</strong>
+                  {activeSummary.troubleshooting_attempted.length ? (
+                    <ul>
+                      {activeSummary.troubleshooting_attempted.map((item, index) => (
+                        <li key={`${conversationId}-tried-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Not available in the conversation</p>
+                  )}
+                </div>
+                <div>
+                  <strong>Human Agent Actions</strong>
+                  {activeSummary.human_agent_actions.length ? (
+                    <ul>
+                      {activeSummary.human_agent_actions.map((item, index) => (
+                        <li key={`${conversationId}-action-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Not available in the conversation</p>
+                  )}
+                </div>
+                <div>
+                  <strong>Current Status</strong>
+                  <p>{activeSummary.current_status}</p>
+                </div>
+                <div>
+                  <strong>Recommended Next Action</strong>
+                  <p>{activeSummary.recommended_next_action}</p>
+                </div>
+              </div>
+            ) : (
+              <p className="human-summary-empty">
+                Generate a summary to review the issue and next action.
+              </p>
+            )}
+          </section>
           <section className="human-details-card">
             <h5>Ticket</h5>
             <dl>

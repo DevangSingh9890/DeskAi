@@ -45,7 +45,7 @@ export async function sendAgentChatMessage(
   const { data } = await api.post<AgentChatResponse>(
     '/api/agent/chat',
     request,
-    refinementContext ? { timeout: 35_000 } : undefined,
+    refinementContext ? { timeout: 45_000 } : undefined,
   )
   return data
 }

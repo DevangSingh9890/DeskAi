@@ -21,6 +21,7 @@ from app.services.classification_service import (
 )
 from app.services.groq_service import (
     GroqConfigurationError,
+    GroqRateLimitError,
     GroqServiceError,
     GroqTimeoutError,
     generate_response,
@@ -46,6 +47,35 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 NO_KNOWLEDGE_RESPONSE = "I could not find this information in the knowledge base."
+
+
+def _knowledge_citations(results: list[dict[str, Any]]) -> list[dict[str, object]]:
+    citations: list[dict[str, object]] = []
+    for result in results:
+        metadata = result.get("metadata", {})
+        document_id = metadata.get("document_id")
+        filename = metadata.get("filename")
+        if not isinstance(document_id, str) or not document_id:
+            continue
+        if not isinstance(filename, str) or not filename:
+            continue
+        citation: dict[str, object] = {
+            "document_id": document_id,
+            "filename": filename,
+            "page": metadata.get("page"),
+        }
+        if citation not in citations:
+            citations.append(citation)
+    return citations
+
+
+def _groq_rate_limit_response(exc: GroqRateLimitError) -> HTTPException:
+    retry_after = max(1, int(exc.retry_after + 0.999))
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=str(exc),
+        headers={"Retry-After": str(retry_after)},
+    )
 
 
 def _search_historical_resolutions(
@@ -169,6 +199,8 @@ def chat(request: ChatRequest) -> ChatResponse:
         return ChatResponse(
             response=NO_KNOWLEDGE_RESPONSE,
             classification=classification,
+            knowledge_sources=[],
+            knowledge_citations=[],
         )
 
     context_parts = [build_retrieval_context(results)] if results else []
@@ -193,6 +225,8 @@ def chat(request: ChatRequest) -> ChatResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The AI service is not configured.",
         ) from exc
+    except GroqRateLimitError as exc:
+        raise _groq_rate_limit_response(exc) from exc
     except GroqServiceError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -203,7 +237,12 @@ def chat(request: ChatRequest) -> ChatResponse:
         response = f"{historical_notice}\n\n{response}"
     if sources and response != NO_KNOWLEDGE_RESPONSE:
         response = f"{response}\n\nSources: {', '.join(sources)}"
-    return ChatResponse(response=response, classification=classification)
+    return ChatResponse(
+        response=response,
+        classification=classification,
+        knowledge_sources=sources,
+        knowledge_citations=_knowledge_citations(results),
+    )
 
 
 @router.post("/agent/chat", response_model=AgentChatResponse)
@@ -253,6 +292,8 @@ def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
                     "within its 25-second request limit."
                 ),
             ) from exc
+        except GroqRateLimitError as exc:
+            raise _groq_rate_limit_response(exc) from exc
         except GroqServiceError as exc:
             logger.exception("Groq failed while refining a service-desk response")
             raise HTTPException(
@@ -269,6 +310,7 @@ def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
             classification=refinement.classification,
             knowledge_sources=refinement.knowledge_sources,
             knowledge_results=refinement.knowledge_results,
+            knowledge_citations=refinement.knowledge_citations,
             troubleshooting=refinement.troubleshooting,
             response=response,
             ticket_recommendation=refinement.ticket_recommendation,
@@ -302,6 +344,8 @@ def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="The Groq service did not complete the response in time.",
         ) from exc
+    except GroqRateLimitError as exc:
+        raise _groq_rate_limit_response(exc) from exc
     except (ClassificationAgentError, GroqServiceError, ValidationError) as exc:
         logger.exception("Service-desk agent graph failed")
         detail = (
@@ -318,6 +362,7 @@ def agent_chat(request: AgentChatRequest) -> AgentChatResponse:
         classification=state.get("classification", {}),
         knowledge_sources=state.get("knowledge", {}).get("sources", []),
         knowledge_results=state.get("knowledge", {}).get("chunks", []),
+        knowledge_citations=state.get("knowledge", {}).get("citations", []),
         troubleshooting=state.get("troubleshooting", {}),
         response=state.get("final_response", {}).get("response", ""),
         ticket_recommendation=state.get("ticket_recommendation"),
@@ -341,6 +386,8 @@ def _classify_or_raise(message: str) -> IncidentClassification:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The AI service is not configured.",
         ) from exc
+    except GroqRateLimitError as exc:
+        raise _groq_rate_limit_response(exc) from exc
     except (GroqServiceError, ClassificationServiceError) as exc:
         logger.exception("Incident classification failed")
         raise HTTPException(

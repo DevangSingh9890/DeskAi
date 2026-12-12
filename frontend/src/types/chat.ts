@@ -40,6 +40,7 @@ export interface AgentRefinementContext {
   classification: AgentClassification
   troubleshooting: AgentTroubleshooting
   knowledge_sources: string[]
+  knowledge_citations?: KnowledgeCitation[]
   knowledge_results: Array<{
     content: string
     metadata: Record<string, string>
@@ -72,6 +73,14 @@ export interface IncidentClassification {
 export interface ChatResponse {
   response: string
   classification: IncidentClassification
+  knowledge_sources?: string[]
+  knowledge_citations?: KnowledgeCitation[]
+}
+
+export interface KnowledgeCitation {
+  document_id: string
+  filename: string
+  page?: string | number | null
 }
 
 export interface AgentClassification {
@@ -96,6 +105,7 @@ export interface AgentTroubleshooting {
 export interface AgentChatResponse {
   classification?: AgentClassification | null
   knowledge_sources?: string[] | null
+  knowledge_citations?: KnowledgeCitation[] | null
   knowledge_results?: Array<{
     content: string
     metadata: Record<string, string>

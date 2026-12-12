@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx
-from groq import APIConnectionError, APITimeoutError
+from groq import APIConnectionError, APITimeoutError, RateLimitError
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
@@ -15,6 +15,7 @@ from app.models.agent import AgentRefinementContext
 from app.models.classification import IncidentClassification
 from app.services.groq_service import (
     GroqConfigurationError,
+    GroqRateLimitError,
     GroqServiceError,
     SYSTEM_PROMPT,
     _create_tls_context,
@@ -232,6 +233,8 @@ class ChatRouteTests(unittest.TestCase):
             {
                 "response": "Try reconnecting.\n\nSources: VPN_Guide.pdf",
                 "classification": self.classification.model_dump(),
+                "knowledge_sources": ["VPN_Guide.pdf"],
+                "knowledge_citations": [],
             },
         )
         search_knowledge_mock.assert_called_once_with("My VPN is not connecting")
@@ -254,6 +257,8 @@ class ChatRouteTests(unittest.TestCase):
                     "I could not find this information in the knowledge base."
                 ),
                 "classification": self.classification.model_dump(),
+                "knowledge_sources": [],
+                "knowledge_citations": [],
             },
         )
         generate_response_mock.assert_not_called()
@@ -323,6 +328,8 @@ class ChatRouteTests(unittest.TestCase):
                     "I could not find this information in the knowledge base."
                 ),
                 "classification": self.classification.model_dump(),
+                "knowledge_sources": ["VPN_Guide.pdf"],
+                "knowledge_citations": [],
             },
         )
         search_knowledge_mock.assert_called_once_with("Help")
@@ -406,6 +413,33 @@ class ChatRouteTests(unittest.TestCase):
             response = self.client.post("/api/chat", json={"message": "Help"})
 
         self.assertEqual(response.status_code, 502)
+        generate_response_mock.assert_called_once()
+
+    @patch(
+        "app.routes.chat.generate_response",
+        side_effect=GroqRateLimitError(
+            "The Groq token-per-minute limit was reached. Retry in approximately 9 seconds.",
+            9.18,
+        ),
+    )
+    def test_chat_reports_groq_rate_limit_with_retry_after(
+        self, generate_response_mock: MagicMock
+    ) -> None:
+        with patch(
+            "app.routes.chat.search_knowledge",
+            return_value=[
+                {
+                    "content": "VPN steps.",
+                    "metadata": {"filename": "VPN.pdf"},
+                    "score": 0.9,
+                }
+            ],
+        ):
+            response = self.client.post("/api/chat", json={"message": "Help"})
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["retry-after"], "10")
+        self.assertIn("token-per-minute limit", response.json()["detail"])
         generate_response_mock.assert_called_once()
 
     def test_chat_allows_both_local_frontend_origins(self) -> None:
@@ -587,6 +621,79 @@ class GroqServiceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(GroqTimeoutError, "configured time limit"):
             generate_response("Help", "Available context")
+
+    @patch("app.services.groq_service.sleep")
+    @patch("app.services.groq_service._get_client")
+    def test_groq_rate_limit_retries_once_after_retry_after(
+        self,
+        get_client_mock: MagicMock,
+        sleep_mock: MagicMock,
+    ) -> None:
+        request = httpx.Request("POST", "https://api.groq.com")
+        response = httpx.Response(
+            429,
+            request=request,
+            headers={"retry-after": "9.18"},
+            json={
+                "error": {
+                    "message": "Rate limit reached",
+                    "type": "rate_limit_exceeded",
+                }
+            },
+        )
+        rate_limit = RateLimitError(
+            "Too many tokens",
+            response=response,
+            body=response.json(),
+        )
+        groq_client = get_client_mock.return_value
+        groq_client.chat.completions.create.side_effect = [
+            rate_limit,
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content="Try reconnecting.")
+                    )
+                ]
+            ),
+        ]
+
+        result = generate_response("Help", "Available context")
+
+        self.assertEqual(result, "Try reconnecting.")
+        sleep_mock.assert_called_once_with(9.18)
+        self.assertEqual(groq_client.chat.completions.create.call_count, 2)
+
+    @patch("app.services.groq_service.sleep")
+    @patch("app.services.groq_service._get_client")
+    def test_groq_persistent_rate_limit_raises_retryable_error(
+        self,
+        get_client_mock: MagicMock,
+        _sleep_mock: MagicMock,
+    ) -> None:
+        request = httpx.Request("POST", "https://api.groq.com")
+        response = httpx.Response(
+            429,
+            request=request,
+            headers={"retry-after": "2"},
+            json={"error": {"message": "Rate limit reached"}},
+        )
+        rate_limit = RateLimitError(
+            "Too many tokens",
+            response=response,
+            body=response.json(),
+        )
+        groq_client = get_client_mock.return_value
+        groq_client.chat.completions.create.side_effect = [
+            rate_limit,
+            rate_limit,
+        ]
+
+        with self.assertRaises(GroqRateLimitError) as raised:
+            generate_response("Help", "Available context")
+
+        self.assertEqual(raised.exception.retry_after, 2.0)
+        self.assertEqual(groq_client.chat.completions.create.call_count, 2)
 
 
 if __name__ == "__main__":

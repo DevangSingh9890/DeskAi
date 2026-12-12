@@ -1,6 +1,8 @@
 import logging
+from mimetypes import guess_type
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.models.document import (
     DocumentDeleteResponse,
@@ -16,6 +18,7 @@ from app.services.file_service import (
     InvalidDocumentError,
     delete_document,
     get_document,
+    get_document_path,
     list_documents,
     save_document,
     update_document_ingestion,
@@ -113,6 +116,33 @@ def get_document_status(document_id: str) -> DocumentJobResponse:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
+        ) from exc
+
+
+@router.get("/{document_id}/file")
+def get_document_file(document_id: str) -> FileResponse:
+    try:
+        document = get_document(document_id)
+        path = get_document_path(document)
+        media_type = guess_type(document.filename)[0]
+        content_disposition_type = (
+            "inline" if document.filename.lower().endswith(".pdf") else "attachment"
+        )
+        return FileResponse(
+            path,
+            media_type=media_type or "application/octet-stream",
+            filename=document.filename,
+            content_disposition_type=content_disposition_type,
+        )
+    except DocumentNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This document is no longer available.",
+        ) from exc
+    except DocumentStorageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The document could not be retrieved.",
         ) from exc
 
 

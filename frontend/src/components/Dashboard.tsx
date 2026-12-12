@@ -17,9 +17,11 @@ import {
   getHandoffErrorMessage,
   getHumanConversation,
   isHandoffNotFound,
+  rememberHumanConversation,
 } from '../services/handoffService'
 import type { CreateHandoffRequest } from '../types/handoff'
 import { HumanChatWidget } from './HumanChatWidget'
+import { HumanSupportHistoryWidget } from './HumanSupportHistoryWidget'
 import { HumanSupportPopup } from './HumanSupportPopup'
 import { formatServiceRequestId } from '../utils/handoff'
 import type { AppRoute } from '../types/navigation'
@@ -219,6 +221,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
           detail.conversation.status === 'Resolved' ||
           detail.conversation.status === 'Closed'
         ) {
+          rememberHumanConversation(savedConversationId)
           clearStoredConversation()
           return
         }
@@ -454,6 +457,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         'deskai-human-support-conversation',
         created.conversation_id,
       )
+      rememberHumanConversation(created.conversation_id)
       setHandoffConversationId(created.conversation_id)
       setHandoffDisplayId(formatServiceRequestId(created.id))
       setHandoffTicket(ticket)
@@ -485,6 +489,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
   }
 
   const handleHandoffClosed = useCallback((conversationId: string) => {
+    rememberHumanConversation(conversationId)
     const storedConversationId = window.localStorage.getItem(
       'deskai-human-support-conversation',
     )
@@ -695,6 +700,8 @@ export function Dashboard({ onNavigate }: DashboardProps) {
           )}
         </div>
       </div>
+
+      <HumanSupportHistoryWidget />
 
       {showHandoffPopup &&
         handoffConversationId &&
